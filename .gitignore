@@ -4,3 +4,6 @@ data/raw/
 /tmp/
 *.log
 .DS_Store
+
+# 本地密钥(含 BARK_KEY)
+.env

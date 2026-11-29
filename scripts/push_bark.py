@@ -23,6 +23,25 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def load_env():
+    """本地调试用 .env(已被 gitignore),云端仍走 GitHub Secret。"""
+    path = os.path.join(ROOT, ".env")
+    if not os.path.exists(path):
+        return
+    try:
+        for line in open(path, encoding="utf-8"):
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+load_env()
 PUSH = os.path.join(ROOT, "data", "push.json")
 STATE = os.path.join(ROOT, "data", "push_state.json")
 CST = timezone(timedelta(hours=8))
@@ -63,6 +82,14 @@ def main():
     args = sys.argv[1:]
     key = (os.environ.get("BARK_KEY") or "").strip()
     server = (os.environ.get("BARK_SERVER") or "https://api.day.app").rstrip("/")
+
+    if "--test" in args:
+        if not key:
+            print("BARK_KEY 未设置", file=sys.stderr)
+            return 1
+        ok = send(server, key, "黄金周报 · 推送测试",
+                  "配置成功,之后的推送会按计划送达:\n· 周一 完整报告\n· 每月 1 号 上月复盘\n· 其余日子 简报\n· 触发关键位时 异动提醒")
+        return 0 if ok else 1
 
     if "--fail" in args:
         if key:
