@@ -411,3 +411,20 @@ tr.s td.px{color:#5fe0b0}
 .cy-drv{margin-top:10px;display:grid;gap:5px}
 .cy-drv .d{font-size:11.5px;color:var(--muted);display:flex;gap:8px}
 .cy-drv .d span:first-child{color:var(--dim);flex:0 0 auto;font-variant-numeric:tabular-nums}
+
+/* 月度复盘:数据新鲜度 */
+.subhead{display:flex;align-items:baseline;gap:10px;margin:16px 0 8px;border-top:1px solid var(--line-soft);padding-top:12px}
+.subhead h3{margin:0;font-size:13px;font-weight:600}
+.checks{display:grid;gap:5px}
+.ck{display:grid;grid-template-columns:minmax(0,1.5fr) auto auto;gap:8px;align-items:center;
+  font-size:11.5px;padding:5px 0;border-bottom:1px solid var(--line-soft)}
+.ck:last-child{border-bottom:0}
+.ck-n{color:var(--txt)}
+.ck-n i{font-style:normal;color:var(--dim);font-size:10px;margin-left:4px}
+.ck-a{color:var(--muted);font-variant-numeric:tabular-nums}
+.ck-s{font-size:10px;padding:1px 6px;border-radius:5px;border:1px solid;white-space:nowrap}
+.ck-s.ok{color:#5fe0b0;border-color:rgba(14,203,129,.4);background:rgba(14,203,129,.08)}
+.ck-s.due{color:#f0c987;border-color:rgba(226,180,92,.45);background:rgba(226,180,92,.1)}
+.fresh-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.fresh-chips span{font-size:11px;color:#9db8f5;background:rgba(122,162,247,.1);border:1px solid rgba(122,162,247,.25);
+  border-radius:6px;padding:2px 7px}

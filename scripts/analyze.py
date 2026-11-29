@@ -1014,22 +1014,42 @@ def main():
             tot += 1
         return (hits, tot)
 
-    def make_cycle(label, seg):
+    # ---- 人工维护的资金数据(央行 / ETF / 实物消费)
+    manual_items = []
+    fl_path = os.path.join(CONTENT, "flows.json")
+    if os.path.exists(fl_path):
+        try:
+            manual_items = json.load(open(fl_path, encoding="utf-8")).get("items", [])
+        except Exception:  # noqa: BLE001
+            manual_items = []
+
+    def make_month(ym):
+        seg = [x for x in frows if x["date"][:7] == ym]
+        if len(seg) < 2:
+            return None
         st = period_stats(seg)
-        drivers_in = [d for d in outlook.get("drivers", [])
-                      if str(d.get("date", "")) >= st["start"]]
+        # 价格与区间用完整周线(含最新一周),不能用 CFTC 覆盖到的周,否则会漏掉月末
+        wseg = [x for x in w_all if x["date"][:7] == ym]
+        if wseg:
+            prev_rows = [x for x in w_all if x["date"] < ym + "-01"]
+            base = prev_rows[-1]["c"] if prev_rows else wseg[0]["o"]
+            closes = [x["c"] for x in wseg]
+            peak, mdd = -1e9, 0.0
+            for x in closes:
+                peak = max(peak, x)
+                mdd = min(mdd, x / peak - 1)
+            st["ret"] = round((wseg[-1]["c"] / base - 1) * 100, 2)
+            st["hi"] = round(max(x["h"] for x in wseg))
+            st["lo"] = round(min(x["l"] for x in wseg))
+            st["mdd"] = round(mdd * 100, 1)
+            st["start"] = wseg[0]["date"]
+            st["end"] = wseg[-1]["date"]
+            st["explained"] = round(sum(c["value"] for c in st["contrib"]), 2)
+            st["residual"] = round(st["ret"] - st["explained"], 2)
+        label = f"{int(ym[5:])}月" + ("(至今)" if ym == TODAY[:7] else "")
+        drivers_in = [d for d in outlook.get("drivers", []) if str(d.get("date", ""))[:7] == ym]
         drivers_in.sort(key=lambda d: d.get("date", ""), reverse=True)
-        span_days = (datetime.strptime(st["end"], "%Y-%m-%d")
-                     - datetime.strptime(st["start"], "%Y-%m-%d")).days
-        if span_days > 60:  # 长周期:每月取一条,避免全是最近的消息
-            seen_m, picked = set(), []
-            for d in drivers_in:
-                m = str(d.get("date", ""))[:7]
-                if m in seen_m:
-                    continue
-                seen_m.add(m)
-                picked.append(d)
-            drivers_in = picked
+        fresh = [it for it in manual_items if str(it.get("asof", ""))[:7] == ym]
         c0 = call_at(st["start"])
         hits, tot = period_hits(st["start"])
         parts = []
@@ -1041,20 +1061,45 @@ def main():
         concl = (f"{label}{st['ret']:+.1f}%:" + "、".join(parts)
                  + f",模型解释 {st['explained']:+.1f}pp(R² {attribution['r2']}%),"
                  + f"其余 {st['residual']:+.1f}pp 归因于资金与事件;"
-                 + f"同期管理基金净多 {st['flow_t']:+.0f} 吨。")
+                 + f"当月管理基金净多 {st['flow_t']:+.0f} 吨。")
+        if fresh:
+            concl += " 当月更新的官方数据:" + "、".join(
+                f"{it.get('who')} {it.get('value')}{it.get('unit', '')}({it.get('period')})"
+                for it in fresh) + "。"
+        else:
+            concl += " 当月没有新的央行/ETF/消费数据(季度口径,等下次发布)。"
         if c0:
-            concl += f" 期初判断为{c0['call']},期间 4 周方向命中 {hits}/{tot}。"
-        return dict(st, label=label, drivers=drivers_in[:4],
-                    call0=c0, hits=hits, total=tot, conclusion=concl,
-                    r2=attribution["r2"])
+            concl += (f" 月初判断为{c0['call']},当月周度方向命中 {hits}/{tot}。"
+                      if tot else f" 月初判断为{c0['call']},当月样本还不足以评估(需等 4 周后)。")
+        return dict(st, ym=ym, label=label, drivers=drivers_in[:5], fresh=fresh,
+                    call0=c0, hits=hits, total=tot, conclusion=concl)
 
-    cycles = {}
-    if len(frows) >= 8:
-        cycles["m"] = make_cycle("近 4 周", frows[-4:])
-        cycles["h"] = make_cycle("近 26 周", frows[-26:])
-        seg_y = [x for x in frows if x["date"][:4] == TODAY[:4]]
-        if len(seg_y) >= 4:
-            cycles["y"] = make_cycle("今年以来", seg_y)
+    monthly = []
+    for ym in sorted({x["date"][:7] for x in frows}, reverse=True)[:8]:
+        mth = make_month(ym)
+        if mth:
+            monthly.append(mth)
+
+    # ---- 数据新鲜度:每月核对所有数据源有没有最新值
+    checks = []
+
+    def add_check(name, asof, freq, max_age, auto=False, note=""):
+        age = None
+        try:
+            age = (datetime.strptime(TODAY, "%Y-%m-%d")
+                   - datetime.strptime(str(asof), "%Y-%m-%d")).days
+        except Exception:  # noqa: BLE001
+            pass
+        checks.append({"name": name, "asof": asof, "freq": freq, "age": age,
+                       "limit": max_age, "auto": auto, "note": note,
+                       "status": "ok" if (age is not None and age <= max_age) else "due"})
+
+    if cot:
+        add_check("CFTC 投机持仓", cot[-1]["date"], "周度", 12, True)
+    for it in manual_items:
+        limit = {"日度": 5, "周度": 10, "月度": 45, "季度": 130}.get(it.get("freq"), 60)
+        add_check(f"{it.get('who')} · {it.get('metric')}", it.get("asof"),
+                  it.get("freq", ""), limit, False, it.get("period", ""))
 
     # 参与方资金表
     participants = []
@@ -1073,13 +1118,8 @@ def main():
                        + (f"近 4 周 {chg4 * LOT_T:+.1f} 吨。" if chg4 is not None else "")
                        + f" 总持仓 {last['oi']:,} 手。"),
         })
-    fl_path = os.path.join(CONTENT, "flows.json")
-    if os.path.exists(fl_path):
-        try:
-            manual = json.load(open(fl_path, encoding="utf-8"))
-        except Exception:  # noqa: BLE001
-            manual = {"items": []}
-        for it in manual.get("items", []):
+    if True:
+        for it in manual_items:
             participants.append({
                 "who": it.get("who"), "metric": it.get("metric"),
                 "amount": f"{it.get('value'):,.1f} {it.get('unit', '')}".strip(),
@@ -1166,7 +1206,8 @@ def main():
         "brief": brief,
         "participants": participants,
         "attribution": attribution,
-        "cycles": cycles,
+        "monthly": monthly,
+        "checks": checks,
         "chart": chart,
         "review": {"weekly": rw, "monthly": rm},
         "macro": macro,
