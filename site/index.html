@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0c10">
+<title>黄金日报 · 每日研判</title>
+<meta name="description" content="每天早晨自动更新的黄金价格技术分析与研判:趋势、阻力支撑、五维打分、前瞻事件与情景推演。">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥇</text></svg>">
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand">
+      <span class="brand-mark">Au</span>
+      <span class="brand-txt">黄金日报</span>
+    </div>
+    <div class="topbar-meta">
+      <span id="hd-date">—</span>
+      <span class="dot"></span>
+      <span id="hd-asof">数据加载中</span>
+    </div>
+    <a class="topbar-link" href="archive.html">归档</a>
+  </div>
+  <div id="warn" class="warnbar" hidden></div>
+</header>
+
+<main class="wrap">
+
+  <!-- ① 价格快照 -->
+  <section class="hero" id="sec-hero">
+    <div class="hero-top">
+      <div class="hero-price">
+        <span class="hero-label">XAU/USD 现货黄金</span>
+        <div class="hero-num">
+          <span id="px-last">—</span>
+          <span id="px-delta" class="delta">—</span>
+        </div>
+        <div class="hero-sub" id="px-range">日内 —</div>
+      </div>
+      <div class="hero-badge" id="verdict-badge">—</div>
+    </div>
+
+    <div class="quote-grid">
+      <div class="q"><span class="q-k">COMEX 黄金</span><span class="q-v" id="q-gc">—</span></div>
+      <div class="q"><span class="q-k">上海金 Au(T+D)</span><span class="q-v" id="q-autd">—</span></div>
+      <div class="q"><span class="q-k">折算价 / 克</span><span class="q-v" id="q-fair">—</span></div>
+      <div class="q"><span class="q-k">美元指数</span><span class="q-v" id="q-dxy">—</span></div>
+      <div class="q"><span class="q-k">美元人民币</span><span class="q-v" id="q-fx">—</span></div>
+      <div class="q"><span class="q-k">沪伦价差</span><span class="q-v" id="q-prem">—</span></div>
+    </div>
+
+    <div class="range-row" id="range-row"></div>
+  </section>
+
+  <!-- ② 今日结论 -->
+  <section class="card verdict" id="sec-verdict">
+    <div class="card-head">
+      <h2>今日结论</h2>
+      <span class="tag" id="v-conf-tag">—</span>
+    </div>
+
+    <div class="verdict-main">
+      <div class="v-dir">
+        <div class="v-dir-name" id="v-dir">—</div>
+        <div class="v-dir-sub" id="v-consist">—</div>
+      </div>
+      <div class="v-meter">
+        <div class="meter"><div class="meter-fill" id="v-meter"></div></div>
+        <div class="meter-scale"><span>0</span><span>50</span><span>100</span></div>
+      </div>
+    </div>
+
+    <p class="v-headline" id="v-headline">—</p>
+
+    <div class="level-chips" id="v-chips"></div>
+
+    <ul class="paths" id="v-paths"></ul>
+
+    <div class="next-ev" id="next-ev" hidden></div>
+
+    <div class="v-foot">
+      <div><span class="muted">操作倾向</span> <b id="v-bias">—</b></div>
+      <div class="v-invalidate" id="v-invalidate"></div>
+    </div>
+  </section>
+
+  <!-- ③ 技术图表 -->
+  <section class="card" id="sec-chart">
+    <div class="card-head">
+      <h2>技术走势</h2>
+      <div class="tabs" id="tf-tabs">
+        <button class="tab on" data-tf="daily">日线</button>
+        <button class="tab" data-tf="weekly">周线</button>
+      </div>
+    </div>
+
+    <div class="chart-legend" id="chart-legend"></div>
+    <div id="chart" class="chart"></div>
+
+    <div class="chart-toolbar">
+      <div class="zoom" id="zoom-btns">
+        <button data-m="3">3M</button><button data-m="6">6M</button>
+        <button data-m="12" class="on">1Y</button><button data-m="0">全部</button>
+      </div>
+      <div class="trend-tag" id="trend-tag">—</div>
+    </div>
+
+    <div class="pattern-list" id="patterns"></div>
+  </section>
+
+  <!-- ④ 关键价位 -->
+  <section class="card" id="sec-levels">
+    <div class="card-head">
+      <h2>关键价位</h2>
+      <span class="hint">强度按触碰次数 / 多依据重合 / 时间衰减计算</span>
+    </div>
+    <div class="lv-cards" id="lv-cards"></div>
+    <div class="table-wrap lv-table-wrap">
+      <table class="lv-table">
+        <thead>
+          <tr><th>价位</th><th>类型</th><th>强度</th><th>距现价</th><th>依据</th><th>含义</th></tr>
+        </thead>
+        <tbody id="lv-body"></tbody>
+      </table>
+    </div>
+    <div class="pivot-row" id="pivot-row"></div>
+  </section>
+
+  <!-- ⑤ 五维打分 -->
+  <section class="card" id="sec-scores">
+    <div class="card-head">
+      <h2>五维打分</h2>
+      <span class="tag" id="score-total">—</span>
+    </div>
+    <div class="score-wrap">
+      <div id="radar" class="radar"></div>
+      <div class="score-bars" id="score-bars"></div>
+    </div>
+    <div class="evidence" id="evidence"></div>
+  </section>
+
+  <!-- ⑥ 宏观与资金面 -->
+  <section class="card" id="sec-macro">
+    <div class="card-head">
+      <h2>宏观与资金面</h2>
+      <span class="hint" id="macro-asof"></span>
+    </div>
+    <div class="macro-grid" id="macro-grid"></div>
+    <div class="flows" id="flows"></div>
+  </section>
+
+  <!-- ⑦ 前瞻与推演 -->
+  <section class="card outlook" id="sec-outlook">
+    <div class="card-head">
+      <h2>前瞻与推演 <span class="star">★</span></h2>
+      <span class="hint">影响金价的未来变量,区分事实 / 观点 / 未证实推测</span>
+    </div>
+    <div class="tabs tabs-wrap" id="ol-tabs">
+      <button class="tab on" data-ol="calendar">事件日历</button>
+      <button class="tab" data-ol="drivers">近期驱动</button>
+      <button class="tab" data-ol="forecasts">机构观点</button>
+      <button class="tab" data-ol="rumors">未证实推测</button>
+      <button class="tab" data-ol="scenarios">情景推演</button>
+      <button class="tab" data-ol="themes">结构性主题</button>
+    </div>
+    <div class="ol-body" id="ol-body"></div>
+  </section>
+
+  <!-- ⑧ 复盘 -->
+  <section class="card" id="sec-review">
+    <div class="card-head">
+      <h2>复盘与胜率</h2>
+      <span class="hint" id="review-method"></span>
+    </div>
+    <div class="review-stats" id="review-stats"></div>
+    <div class="table-wrap">
+      <table class="rv-table">
+        <thead><tr><th>日期</th><th>判断</th><th>得分</th><th>次日涨跌</th><th>结果</th></tr></thead>
+        <tbody id="rv-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <p id="disclaimer">—</p>
+    <p class="foot-meta" id="foot-meta"></p>
+  </footer>
+</main>
+
+<script src="assets/vendor/echarts.min.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

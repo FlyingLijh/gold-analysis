@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0c10">
+<title>黄金日报 · 历史归档</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥇</text></svg>">
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand"><span class="brand-mark">Au</span><span class="brand-txt">黄金日报</span></div>
+    <div class="topbar-meta">历史归档</div>
+    <a class="topbar-link" href="index.html">返回最新</a>
+  </div>
+</header>
+<main class="wrap" style="grid-template-columns:minmax(0,1fr)">
+  <section class="card">
+    <div class="card-head"><h2>历史归档</h2><span class="hint" id="cnt"></span></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>日期</th><th>收盘</th><th>涨跌</th><th>当日判断</th><th>置信度</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p class="note" id="empty" hidden>暂无归档。每天自动生成后,这里会按日期累积。</p>
+  </section>
+</main>
+<script>
+fetch('data/index.json', { cache: 'no-cache' }).then(r => r.json()).then(list => {
+  const rows = (list || []).sort((a, b) => b.date.localeCompare(a.date));
+  document.getElementById('cnt').textContent = rows.length ? rows.length + ' 期' : '';
+  if (!rows.length) { document.getElementById('empty').hidden = false; return; }
+  document.getElementById('rows').innerHTML = rows.map(x => {
+    const up = x.pct >= 0;
+    return `<tr>
+      <td><a href="index.html?date=${x.date}" style="color:var(--gold);text-decoration:none">${x.date}</a></td>
+      <td>${Number(x.close).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
+      <td style="color:${up ? '#ff8a99' : '#5fe0b0'}">${up ? '+' : ''}${x.pct}%</td>
+      <td>${x.call}</td>
+      <td>${x.conf}%</td>
+    </tr>`;
+  }).join('');
+}).catch(() => { document.getElementById('empty').hidden = false; });
+</script>
+</body>
+</html>
