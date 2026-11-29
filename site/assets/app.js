@@ -245,6 +245,7 @@
       })),
       yAxis: [
         { scale: true, gridIndex: 0, position: 'right', axisLine: { show: false }, axisTick: { show: false },
+          min: (v) => Math.floor(v.min * 0.97), max: (v) => Math.ceil(v.max * 1.02),
           splitLine: { lineStyle: { color: 'rgba(255,255,255,.05)', type: 'dashed' } },
           axisLabel: { color: '#5f6b7d', fontSize: 10, formatter: (v) => (v >= 1000 ? (v / 1000).toFixed(1) + 'k' : v) } },
         { scale: true, gridIndex: 1, position: 'right', axisLine: { show: false }, axisTick: { show: false },
