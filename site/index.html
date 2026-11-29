@@ -50,6 +50,7 @@
     </div>
 
     <div class="range-row" id="range-row"></div>
+    <div class="brief" id="brief" hidden></div>
   </section>
 
   <!-- 本期判断:4 周 / 3 个月 -->
@@ -59,7 +60,7 @@
       <span class="hint" id="v-asof">—</span>
     </div>
 
-    <div class="two-h">
+    <div class="three-h">
       <div class="hz">
         <div class="hz-k">未来 4 周 <span class="hz-tag">中期</span></div>
         <div class="hz-dir" id="v4-dir">—</div>
@@ -78,6 +79,15 @@
         <div class="hz-line">目标区间 <b id="m3-target">—</b></div>
         <div class="hz-inv" id="m3-inv">—</div>
       </div>
+      <div class="hz hz-y">
+        <div class="hz-k">未来 12 个月 <span class="hz-tag">年度</span></div>
+        <div class="hz-dir" id="y1-dir">—</div>
+        <div class="meter"><div class="meter-fill" id="y1-meter"></div></div>
+        <div class="hz-sub" id="y1-conf">—</div>
+        <p class="hz-head" id="y1-headline">—</p>
+        <div class="hz-line">目标区间 <b id="y1-target">—</b></div>
+        <div class="hz-inv" id="y1-inv">—</div>
+      </div>
     </div>
 
     <ul class="paths" id="v-paths"></ul>
@@ -93,6 +103,14 @@
   <section class="card" id="sec-change">
     <div class="card-head"><h2>本周变化</h2><span class="hint">决定中期判断是否需要修正的观察点</span></div>
     <div class="changes" id="changes"></div>
+  </section>
+
+  <!-- 年度视角 -->
+  <section class="card" id="sec-year">
+    <div class="card-head"><h2>年度视角</h2><span class="hint" id="year-asof"></span></div>
+    <div class="year-grid" id="year-grid"></div>
+    <div class="year-pivot" id="year-pivot"></div>
+    <p class="note" id="year-note"></p>
   </section>
 
   <!-- 图表 -->

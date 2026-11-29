@@ -38,7 +38,7 @@ jobs:
         run: |
           git config user.name "gold-bot"
           git config user.email "gold-bot@users.noreply.github.com"
-          git add site/data data/push.json
+          git add -A site/data data
           if git diff --quiet --cached; then
             echo "无数据变化"
           else
@@ -79,9 +79,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: 推送到手机(Bark,仅周一)
+      - name: 推送到手机(周一完整报告 / 其余每日简报 + 异动提醒)
         run: python3 scripts/push_bark.py
         env:
           BARK_KEY: ${{ secrets.BARK_KEY }}
-          PUSH_WEEKLY_ONLY: "1"
           PUSH_FORCE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}

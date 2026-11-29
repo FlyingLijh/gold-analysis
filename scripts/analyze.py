@@ -73,6 +73,8 @@ def agg(bars, mode):
         if mode == "week":
             iso = datetime(y, m, d).isocalendar()
             key = (iso[0], iso[1])
+        elif mode == "year":
+            key = (y,)
         else:
             key = (y, m)
         if out and out[-1]["key"] == key:
@@ -249,6 +251,63 @@ def score_frame(fr, i, ctx, monthly=False, levels=None):
             dims[k] = {"key": k, "name": DIM_CN[k], "score": 0.0, "weight": w, "evidence": []}
             continue
         sc = sum(r["value"] for r in rows) / len(rows) * 100
+        dims[k] = {"key": k, "name": DIM_CN[k], "score": round(sc, 1), "weight": w,
+                   "evidence": [r["evidence"] for r in rows]}
+    total = sum(dims[k]["score"] * weights[k] for k in weights)
+    return dims, round(total, 1), det
+
+
+def score_year(mf, i, ctx, stats):
+    """未来 12 个月视角:用月线长周期均线 + 年度结构 + 长期宏观。"""
+    det = []
+
+    def add(dim, val, ev):
+        det.append({"dim": dim, "value": round(max(-1.0, min(1.0, val)), 2), "evidence": ev})
+
+    c = mf.c[i]
+    ma12, ma24, ma60 = mf.at(i, 12), mf.at(i, 24), mf.at(i, 60)
+    if ma12 and ma24 and ma60:
+        s = (1 if c > ma12 else -1) + (1 if ma12 > ma24 else -1) + (1 if ma24 > ma60 else -1)
+        add("trend", s / 3, f"月线收盘 {c:,.0f} vs 1 年均线 {ma12:,.0f}、2 年 {ma24:,.0f}、5 年 {ma60:,.0f},"
+                            f"{'三线多头排列' if s == 3 else '三线空头排列' if s == -3 else '均线交织'}。")
+    if stats.get("ma24_slope") is not None:
+        add("trend", max(-1, min(1, stats["ma24_slope"] / 8)),
+            f"2 年均线近 6 个月 {stats['ma24_slope']:+.1f}%。")
+    if stats.get("year_change") is not None:
+        add("trend", max(-1, min(1, stats["year_change"] / 25)),
+            f"今年至今 {stats['year_change']:+.1f}%,去年收于 {stats['prev_close']:,.0f}。")
+
+    r = mf.rsi[i]
+    if r is not None:
+        add("momentum", (r - 50) / 25, f"月线 RSI {r:.1f}。")
+    if stats.get("mom12") is not None:
+        add("momentum", max(-1, min(1, stats["mom12"] / 25)),
+            f"过去 12 个月涨跌 {stats['mom12']:+.1f}%。")
+
+    dd = stats.get("dd_ath")
+    if dd is not None:
+        add("position", max(-1, min(1, (dd + 30) / 35)),
+            f"距历史高点回撤 {dd:+.1f}%,{'深度回撤,长期均值回归空间在积累' if dd < -35 else '回撤中等' if dd < -15 else '接近历史高位'}。")
+    if stats.get("range_pos") is not None:
+        add("position", -(stats["range_pos"] - 0.5) * 1.4,
+            f"处于近 5 年区间 {stats['r5_lo']:,.0f}–{stats['r5_hi']:,.0f} 的 {stats['range_pos'] * 100:.0f}% 分位。")
+
+    ry = ctx.get("real_yield")
+    if ry:
+        add("macro", max(-1, min(1, -(ry["last"] - 1.5) / 1.3)),
+            f"实际利率 {ry['last']:.2f}%,相对 1.5% 的长期中枢{'偏高' if ry['last'] > 2.2 else '偏低' if ry['last'] < 1.0 else '接近'}。")
+    if ctx.get("dxy"):
+        add("macro", max(-1, min(1, -(ctx["dxy"]["last"] - 100) / 8)),
+            f"美元指数 {ctx['dxy']['last']:.1f}(长期中枢约 100)。")
+    if stats.get("cagr") is not None:
+        add("macro", max(-1, min(1, stats["cagr"] / 12)) * 0.6,
+            f"2006 年以来年化 {stats['cagr']:+.1f}%。")
+
+    weights = {"trend": 0.40, "momentum": 0.20, "position": 0.20, "macro": 0.20}
+    dims = {}
+    for k, w in weights.items():
+        rows = [d for d in det if d["dim"] == k]
+        sc = sum(r["value"] for r in rows) / len(rows) * 100 if rows else 0.0
         dims[k] = {"key": k, "name": DIM_CN[k], "score": round(sc, 1), "weight": w,
                    "evidence": [r["evidence"] for r in rows]}
     total = sum(dims[k]["score"] * weights[k] for k in weights)
@@ -548,6 +607,121 @@ def main():
     s_dec = pick(levels["support"], c * 0.94)
     patterns = detect_patterns(w, iw)
 
+    outlook = {"drivers": [], "calendar": [], "forecasts": [], "rumors": [],
+               "themes": [], "scenarios": [], "flows": {}, "data_quality_note": ""}
+    op = os.path.join(CONTENT, "outlook.json")
+    if os.path.exists(op):
+        outlook.update(json.load(open(op, encoding="utf-8")))
+
+    # ---------------- 年度视角(未来 12 个月)
+    ybars = agg(bars, "year")
+    cy = ybars[-1] if ybars else None
+    py = ybars[-2] if len(ybars) > 1 else cy
+    ath_close = max(bars, key=lambda b: b["c"])
+    yH, yL, yC = py["h"], py["l"], py["c"]
+    P = (yH + yL + yC) / 3
+    piv = {"P": P, "R1": 2 * P - yL, "R2": P + (yH - yL), "S1": 2 * P - yH, "S2": P - (yH - yL)}
+    r5 = m.c[max(0, im - 59): im + 1]
+    peak, mdd = -1e9, 0.0
+    for x in m.c:
+        peak = max(peak, x)
+        mdd = min(mdd, x / peak - 1)
+    stats = {
+        "year": cy["key"][0] if cy else None,
+        "open": round(cy["o"]) if cy else None,
+        "high": round(cy["h"]) if cy else None,
+        "low": round(cy["l"]) if cy else None,
+        "last": round(c),
+        "ytd": round((c / cy["o"] - 1) * 100, 2) if cy else None,
+        "year_change": round((c / py["c"] - 1) * 100, 2) if py else None,
+        "prev_close": round(py["c"]) if py else None,
+        "mom12": round((c / m.c[im - 12] - 1) * 100, 2) if im >= 12 else None,
+        "dd_ath": round((c / ath_close["c"] - 1) * 100, 2),
+        "ath": round(ath_close["c"]), "ath_date": ath_close["date"],
+        "ma24_slope": (round((m.at(im, 24) / m.ma[24][im - 6] - 1) * 100, 2)
+                       if im >= 6 and m.at(im, 24) and m.ma[24][im - 6] else None),
+        "range_pos": round((c - min(r5)) / (max(r5) - min(r5)), 3) if max(r5) > min(r5) else None,
+        "r5_hi": round(max(r5)), "r5_lo": round(min(r5)),
+        "cagr": round(((bars[-1]["c"] / bars[0]["c"]) ** (1 / (len(bars) / 252.0)) - 1) * 100, 1),
+        "maxdd": round(mdd * 100, 1),
+        "ma": {"m12": round(m.at(im, 12)) if m.at(im, 12) else None,
+               "m24": round(m.at(im, 24)) if m.at(im, 24) else None,
+               "m60": round(m.at(im, 60)) if m.at(im, 60) else None},
+    }
+    ydims, ytotal, ydet = score_year(m, im, mctx, stats)
+    yconf, yagree, yactive = confidence(ytotal, ydet)
+    ydir, ykey = direction_of(ytotal)
+
+    if ykey.startswith("bear"):
+        zone_y = [round(max(min(piv["S1"], piv["S2"]), c * 0.80)), round(c * 0.97)]
+        headline_y = (f"年度结构仍偏空,12 个月内主看 {zone_y[0]:,.0f}–{zone_y[1]:,.0f};"
+                      f"站上年内枢轴 {piv['P']:,.0f} 才算修复")
+    elif ykey.startswith("bull"):
+        zone_y = [round(c * 1.03), round(min(piv["R1"], c * 1.22))]
+        headline_y = f"年度结构转多,12 个月内主看 {zone_y[0]:,.0f}–{zone_y[1]:,.0f}"
+    else:
+        zone_y = [round(max(min(piv["S1"], piv["S2"]), c * 0.85)), round(min(piv["R1"], c * 1.15))]
+        headline_y = f"年度结构中性,12 个月大概率在 {zone_y[0]:,.0f}–{zone_y[1]:,.0f} 之间宽幅震荡"
+
+    # ---------------- 每日简报(昨日变化 + 当日事件)
+    bdate = daily.dates[-1]
+    bprev = daily.c[-2] if len(daily.c) > 1 else daily.c[-1]
+    bchg = (daily.c[-1] / bprev - 1) * 100
+    px = (q.get("xau") or {}).get("last") or c
+
+    def shift(d, n):
+        return (datetime.strptime(d, "%Y-%m-%d") + timedelta(days=n)).strftime("%Y-%m-%d")
+
+    cal = outlook.get("calendar", [])
+    ev_near = sorted([e for e in cal if str(e.get("date", "")) in (bdate, TODAY)],
+                     key=lambda e: -int(e.get("importance") or 0))
+    news = sorted([x for x in outlook.get("drivers", [])
+                   if str(x.get("date", "")) >= shift(bdate, -2)],
+                  key=lambda x: x.get("date", ""), reverse=True)[:3]
+    flags = []
+    if px >= r_dec:
+        flags.append("break_r")
+    if px <= s_dec:
+        flags.append("break_s")
+    if zone_w[0] <= px <= zone_w[1]:
+        flags.append("zone_hit")
+
+    wd = "一二三四五六日"[datetime.strptime(bdate, "%Y-%m-%d").weekday()]
+    bits = [f"昨日({bdate[5:]})收盘 {px:,.0f},{bchg:+.2f}%"]
+    if "break_r" in flags:
+        bits.append(f"已站上周线决策阻力 {r_dec:,.0f},中期判断面临修正")
+    elif "break_s" in flags:
+        bits.append(f"已跌破周线决策支撑 {s_dec:,.0f},中期转弱确认")
+    elif "zone_hit" in flags:
+        bits.append(f"已进入 4 周目标区间 {zone_w[0]:,.0f}–{zone_w[1]:,.0f}")
+    else:
+        bits.append(f"未触及关键位(距阻力 {r_dec:,.0f}、支撑 {s_dec:,.0f})")
+    if ev_near:
+        e0 = ev_near[0]
+        bits.append(f"今日关注:{e0['time_cst']} {e0['event']}" if e0.get("time_cst") and e0["time_cst"] != "待定"
+                    else f"今日关注:{e0['event']}")
+
+    news_head = None
+    if news:
+        n0 = news[0]
+        news_head = {"date": n0.get("date"), "title": n0.get("title"),
+                     "impact": n0.get("impact"), "source": n0.get("source")}
+
+    brief = {
+        "date": bdate,
+        "news_head": news_head,
+        "close": round(daily.c[-1], 2),
+        "chg_pct": round(bchg, 2),
+        "high": round(daily.h[-1], 2),
+        "low": round(daily.l[-1], 2),
+        "price": round(px, 2),
+        "flags": flags,
+        "events": ev_near[:2],
+        "news": news,
+        "text": " · ".join(bits),
+    }
+
+
     if dir_key.startswith("bear"):
         headline_w = f"中期仍在下行通道,周线站上 {r_dec:,.0f} 才谈得上反转"
         invalidate_w = f"周线收盘站上 {r_dec:,.0f} 并守住两周,看空判断失效"
@@ -718,12 +892,6 @@ def main():
         macro[-1]["value"] = fx(prem)
         macro[-1]["chg"] = f"{prem:+.2f}%"
 
-    outlook = {"drivers": [], "calendar": [], "forecasts": [], "rumors": [],
-               "themes": [], "scenarios": [], "flows": {}, "data_quality_note": ""}
-    op = os.path.join(CONTENT, "outlook.json")
-    if os.path.exists(op):
-        outlook.update(json.load(open(op, encoding="utf-8")))
-
     upcoming = sorted([e for e in outlook.get("calendar", []) if str(e.get("date", "")) >= TODAY],
                       key=lambda e: (e.get("date", ""), e.get("time_cst", "")))
     key_ev = [e for e in upcoming if (e.get("importance") or 0) >= 4]
@@ -796,17 +964,29 @@ def main():
         "scores_monthly": {"total": mtotal, "label": mdir, "key": mkey, "confidence": mconf,
                            "dims": [mdims[k] for k in DIM_M], "agree": magree, "active": mactive,
                            "horizon": "未来 3 个月"},
+        "scores_year": {"total": ytotal, "label": ydir, "key": ykey, "confidence": yconf,
+                        "dims": [ydims[k] for k in ("trend", "momentum", "position", "macro")],
+                        "agree": yagree, "active": yactive, "horizon": "未来 12 个月"},
+        "year": {"stats": stats, "pivot": {k: round(v) for k, v in piv.items()},
+                 "target": zone_y, "headline": headline_y,
+                 "priors": {"year": py["key"][0] if py else None, "high": round(yH), "low": round(yL),
+                            "close": round(yC)}},
         "verdict": {
             "w4": {"direction": dir_label, "key": dir_key, "confidence": conf,
                    "headline": headline_w, "target": zone_w, "invalidate": invalidate_w, "paths": paths},
             "m3": {"direction": mdir, "key": mkey, "confidence": mconf, "headline": headline_m,
                    "target": zone_m,
                    "invalidate": f"月线收盘站上 {zone_m[1]:,.0f} 或跌破 {zone_m[0]:,.0f},该判断失效"},
+            "y1": {"direction": ydir, "key": ykey, "confidence": yconf, "headline": headline_y,
+                   "target": zone_y,
+                   "invalidate": f"年度枢轴 {piv['P']:,.0f} 被有效站上/跌破,该判断失效"},
             "bias": bias,
-            "one_line": f"{asof_date} 周线 | 4周{dir_label} {conf}% | 3月{mdir} {mconf}%",
+            "one_line": (f"{asof_date} 周线 | 4周{dir_label} {conf}% | 3月{mdir} {mconf}% "
+                         f"| 12月{ydir} {yconf}%"),
         },
         "week_change": changes,
         "conflict": conflict,
+        "brief": brief,
         "chart": chart,
         "review": {"weekly": rw, "monthly": rm},
         "macro": macro,
@@ -840,13 +1020,37 @@ def main():
     arch.sort(key=lambda a: a["date"], reverse=True)
     json.dump(arch, open(idx_path, "w", encoding="utf-8"), ensure_ascii=False, indent=0)
 
-    json.dump({"title": f"黄金周报 {asof_date[5:]}",
-               "call": f"4周 {dir_label} {conf}% | 3月 {mdir} {mconf}%",
-               "levels": f"周线阻力 {r_dec:,.0f} 支撑 {s_dec:,.0f}",
-               "headline": headline_w,
-               "url": os.environ.get("SITE_URL", "")},
-              open(os.path.join(ROOT, "data", "push.json"), "w", encoding="utf-8"),
-              ensure_ascii=False, indent=1)
+    alert = None
+    big_ev = [e for e in ev_near if int(e.get("importance") or 0) >= 4]
+    parts = []
+    if flags:
+        parts.append("flags:" + ",".join(sorted(set(flags))))
+    if big_ev:
+        parts.append("event:%s:%s" % (big_ev[0].get("date"), big_ev[0]["event"][:24]))
+    if parts:
+        alert = {"key": "|".join(parts),
+                 "title": f"黄金异动 {TODAY[5:]}",
+                 "body": "⚠️ " + brief["text"] + f"\n4 周判断:{dir_label}({conf}%)"}
+
+    weekly_body = (f"4周 {dir_label} {conf}% | 3月 {mdir} {mconf}% | 12月 {ydir} {yconf}%\n"
+                   f"周线决策位 阻力 {r_dec:,.0f} / 支撑 {s_dec:,.0f}\n{headline_w}")
+    news_line = ""
+    if news_head:
+        tag = {"bull": "利多", "bear": "利空"}.get(news_head.get("impact"), "中性")
+        news_line = f"\n要闻({news_head['date'][5:]}·{tag}):{news_head['title']}"
+    daily_body = (brief["text"] + news_line
+                  + f"\n4 周判断:{dir_label}({conf}%,周内不变)"
+                  + f"\n目标区间 {zone_w[0]:,.0f}–{zone_w[1]:,.0f}")
+
+    json.dump({
+        "title": f"黄金周报 {asof_date[5:]}",
+        "url": os.environ.get("SITE_URL", ""),
+        "weekly": {"title": f"黄金周报 {asof_date[5:]}", "body": weekly_body},
+        "daily": {"title": f"黄金简报 {TODAY[5:]}", "body": daily_body},
+        "alert": alert,
+        "alert_state": os.path.join(ROOT, "data", "push_state.json"),
+    }, open(os.path.join(ROOT, "data", "push.json"), "w", encoding="utf-8"),
+        ensure_ascii=False, indent=1)
 
     print(f"asof={asof_date} close={c:.2f} | 4周={dir_label}({total}) {conf}% "
           f"| 3月={mdir}({mtotal}) {mconf}% | R1={r1:.0f} S1={s1:.0f} "

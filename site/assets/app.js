@@ -53,7 +53,9 @@
     renderHeader(d);
     renderHero(d);
     renderVerdict(d);
+    renderBrief(d);
     renderChanges(d);
+    renderYear(d);
     renderChart(d);
     renderLevels(d);
     renderScores();
@@ -128,6 +130,17 @@
     $('#m3-target').textContent = `${num(v.m3.target[0], 0)} – ${num(v.m3.target[1], 0)}`;
     $('#m3-inv').textContent = '失效:' + v.m3.invalidate;
 
+    const y1 = v.y1 || {};
+    if (y1.direction) {
+      $('#y1-dir').textContent = y1.direction;
+      $('#y1-dir').style.color = colorFor(y1.key);
+      $('#y1-conf').textContent = `置信度 ${y1.confidence}% · 得分 ${d.scores_year.total > 0 ? '+' : ''}${d.scores_year.total}`;
+      fill('#y1-meter', y1.confidence);
+      $('#y1-headline').textContent = y1.headline;
+      $('#y1-target').textContent = `${num(y1.target[0], 0)} – ${num(y1.target[1], 0)}`;
+      $('#y1-inv').textContent = '失效:' + y1.invalidate;
+    }
+
     $('#v-bias').textContent = v.bias;
     $('#v-paths').innerHTML = (v.w4.paths || []).map((p) =>
       `<li class="${p.dir > 0 ? 'up' : p.dir < 0 ? 'down' : 'flat'}">${esc(p.cond)} → <b>${esc(p.then)}</b></li>`).join('');
@@ -144,6 +157,45 @@
         + ` <span class="ev-imp">${'★'.repeat(Math.max(1, Math.min(5, e.importance || 3)))}</span>`
         + (e.consensus ? `<br>市场预期:${esc(e.consensus)}` : '');
     }
+  }
+
+  function renderBrief(d) {
+    const b = d.brief;
+    if (!b) return;
+    const box = $('#brief');
+    box.hidden = false;
+    const flagTxt = (b.flags || []).map((f) => ({ break_r: '站上决策阻力', break_s: '跌破决策支撑', zone_hit: '进入目标区间' }[f])).filter(Boolean);
+    const ev = (b.events || [])[0];
+    box.innerHTML = `<span class="bf-k">昨日动态 · ${esc(b.date)}</span>`
+      + `<b>${num(b.close, 2)}</b> <span class="${cls(b.chg_pct)}">${sign(b.chg_pct, 2, '%')}</span>`
+      + ` · ${esc((b.text || '').replace(/^昨日\([^)]*\)收盘 [^,]*,[^·]*·\s*/, ''))}`
+      + (flagTxt.length ? ` <b style="color:#f0c987">${flagTxt.join(' / ')}</b>` : '');
+  }
+
+  /* ---------------------------------------------------- 年度视角 */
+  function renderYear(d) {
+    const y = d.year, st = y.stats;
+    $('#year-asof').textContent = `${st.year} 年 · 月线口径`;
+    const item = (k, v, n) => `<div class="yg"><div class="yg-k">${k}</div><div class="yg-v">${v}</div><div class="yg-n">${n || ''}</div></div>`;
+    const up = (v) => `<span class="${cls(v)}">${sign(v, 1, '%')}</span>`;
+    $('#year-grid').innerHTML = [
+      item('年内涨跌', up(st.ytd), `${st.open ? num(st.open) : '—'} 开盘`),
+      item('年度区间', `${num(st.low)}–${num(st.high)}`, `现价 ${num(st.last)}`),
+      item('距历史高点', up(st.dd_ath), `${num(st.ath)}(${st.ath_date})`),
+      item('近 5 年分位', `${Math.round((st.range_pos || 0) * 100)}%`, `${num(st.r5_lo)}–${num(st.r5_hi)}`),
+      item('过去 12 个月', up(st.mom12), '滚动一年'),
+      item('2 年均线', num(st.ma.m24), `6 个月斜率 ${st.ma24_slope > 0 ? '+' : ''}${st.ma24_slope}%`),
+      item('2006 以来年化', up(st.cagr), `最大回撤 ${st.maxdd}%`),
+      item('去年收盘', num(st.prev_close), `${y.priors.year} 年 · 今年 ${st.year_change >= 0 ? '+' : ''}${st.year_change}%`)
+    ].join('');
+    const p = y.pivot;
+    $('#year-pivot').innerHTML =
+      `<span>年度枢轴(去年高低收)</span>`
+      + `<span>P <b>${num(p.P)}</b></span>`
+      + `<span class="y-r">R1 <b>${num(p.R1)}</b></span><span class="y-r">R2 <b>${num(p.R2)}</b></span>`
+      + `<span class="y-s">S1 <b>${num(p.S1)}</b></span><span class="y-s">S2 <b>${num(p.S2)}</b></span>`
+      + `<span>月线 MA12 <b>${num(st.ma.m12)}</b> · MA24 <b>${num(st.ma.m24)}</b> · MA60 <b>${num(st.ma.m60)}</b></span>`;
+    $('#year-note').textContent = '年度枢轴由去年最高/最低/收盘计算,区间很宽,只作长期参考;12 个月判断以月线结构为主。';
   }
 
   /* ---------------------------------------------------- 本周变化 */
