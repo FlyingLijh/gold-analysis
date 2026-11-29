@@ -105,6 +105,9 @@ def main():
     p = json.load(open(PUSH, encoding="utf-8"))
     site = (os.environ.get("SITE_URL") or p.get("url") or "").strip()
     site = site if (not site or site.endswith("/")) else site + "/"
+    if not site:
+        print("⚠️ 没有配置 SITE_URL,推送将不带链接(点了不会跳网页)。"
+              "请在 .env 或 GitHub Variables 里设置。", file=sys.stderr)
 
     ov = os.environ.get("PUSH_TODAY")
     now = (datetime.strptime(ov, "%Y-%m-%d").replace(tzinfo=CST) if ov else datetime.now(CST))
