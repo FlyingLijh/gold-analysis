@@ -8,17 +8,17 @@ from __future__ import annotations
 import json
 import os
 import sys
-import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PUSH = os.path.join(ROOT, "data", "push.json")
 
 
 def send_failure(key, server):
-    data = {"device_key": key, "title": "黄金日报生成失败",
-            "body": "今日数据抓取或计算失败,网页保持上一期。请检查 GitHub Actions 日志。",
-            "group": "黄金日报", "level": "timeSensitive", "sound": "alarm"}
+    data = {"device_key": key, "title": "黄金周报生成失败",
+            "body": "本期数据抓取或计算失败,网页保持上一期。请检查 GitHub Actions 日志。",
+            "group": "黄金周报", "level": "timeSensitive", "sound": "alarm"}
     req = urllib.request.Request(server + "/push", data=json.dumps(data).encode("utf-8"),
                                  headers={"Content-Type": "application/json; charset=utf-8"},
                                  method="POST")
@@ -43,6 +43,13 @@ def main():
         print("缺少 data/push.json,请先运行 analyze.py", file=sys.stderr)
         return 1
 
+    if os.environ.get("PUSH_WEEKLY_ONLY") == "1" and os.environ.get("PUSH_FORCE") != "1":
+        # 周一 07:00 前后才推;其余时间只更新网页,不打扰
+        wd = datetime.now(timezone(timedelta(hours=8))).weekday()
+        if wd != 0:
+            print("非周一,跳过推送(网页照常更新)。")
+            return 0
+
     p = json.load(open(PUSH, encoding="utf-8"))
     site = (os.environ.get("SITE_URL") or p.get("url") or "").strip()
     body_lines = [p.get("call", ""), p.get("levels", ""), p.get("headline", "")]
@@ -51,9 +58,9 @@ def main():
     server = (os.environ.get("BARK_SERVER") or "https://api.day.app").rstrip("/")
     data = {
         "device_key": key,
-        "title": p.get("title", "黄金日报"),
+        "title": p.get("title", "黄金周报"),
         "body": body,
-        "group": "黄金日报",
+        "group": "黄金周报",
         "icon": os.environ.get("BARK_ICON", ""),
         "level": "active",
         "sound": "bell",

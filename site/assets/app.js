@@ -1,4 +1,4 @@
-/* 黄金日报 · 前端渲染(纯原生 JS + ECharts) */
+/* 黄金周报 · 前端渲染(原生 JS + ECharts) */
 (function () {
   'use strict';
 
@@ -6,24 +6,24 @@
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const num = (v, d = 0) => (v === null || v === undefined || isNaN(v) ? '—'
     : Number(v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
-  const sign = (v, d = 2, unit = '') => (v === null || v === undefined || isNaN(v) ? '—'
-    : (v > 0 ? '+' : '') + Number(v).toFixed(d) + unit);
+  const sign = (v, d = 2, u = '') => (v === null || v === undefined || isNaN(v) ? '—'
+    : (v > 0 ? '+' : '') + Number(v).toFixed(d) + u);
   const cls = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-  const COLORS = {
+  const C = {
     gold: '#e2b45c', gold2: '#f0cf8c', blue: '#7aa2f7', purple: '#b57edc',
-    dull: '#55637a', up: '#f6465d', down: '#0ecb81', grid: 'rgba(255,255,255,.06)',
-    txt: '#e9edf4', muted: '#8b96a8', panel: '#111621'
+    dull: '#55637a', up: '#f6465d', down: '#0ecb81', txt: '#e9edf4', muted: '#8b96a8'
   };
 
-  let DATA = null;
-  let chart = null;
-  let tf = 'daily';
-  let zoomMonths = 12;
-  let radarChart = null;
+  const MA_KEYS = { weekly: ['4', '13', '26', '52'], monthly: ['3', '6', '12'], daily: ['20', '60', '120', '250'] };
+  const MA_COLORS = ['#e2b45c', '#7aa2f7', '#b57edc', '#5fbf9f'];
+  const PER_MONTH = { weekly: 4.33, monthly: 1, daily: 21 };
 
-  /* ------------------------------------------------ 数据加载 */
+  let DATA = null, chart = null, radarChart = null;
+  let tf = 'weekly', zoomMonths = 36, scTab = 'weekly', rvTab = 'weekly', olTab = 'calendar';
+
+  /* ---------------------------------------------------- 加载 */
   async function boot() {
     const qs = new URLSearchParams(location.search);
     const date = qs.get('date');
@@ -34,267 +34,243 @@
       DATA = await res.json();
     } catch (err) {
       $('#warn').hidden = false;
-      $('#warn').textContent = '数据加载失败:' + err.message + '。正在尝试读取最近一期…';
+      $('#warn').textContent = '数据加载失败:' + err.message + ',正在尝试最近一期…';
       try {
-        const res2 = await fetch('data/latest.json', { cache: 'no-cache' });
-        DATA = await res2.json();
-      } catch (e) {
-        $('#warn').textContent = '数据加载失败,请稍后刷新。';
-        return;
-      }
+        DATA = await (await fetch('data/latest.json', { cache: 'no-cache' })).json();
+      } catch (e) { $('#warn').textContent = '数据加载失败,请稍后刷新。'; return; }
     }
-    if (DATA.warn) {
-      $('#warn').hidden = false;
-      $('#warn').textContent = DATA.warn;
-    }
-    if (DATA.__error) {
-      $('#warn').hidden = false;
-      $('#warn').textContent = '今日数据生成异常,以下为最近一次可用数据(' + DATA.quote_date + ')。';
-    }
+    if (DATA.warn) { $('#warn').hidden = false; $('#warn').textContent = DATA.warn; }
     if (date) {
       $('#warn').hidden = false;
-      $('#warn').textContent = '正在查看历史归档:' + DATA.quote_date + '。最新一期请点「归档」→「返回最新」。';
+      $('#warn').textContent = '正在查看历史归档:' + DATA.asof.week_end + '(周判断)。最新一期请点右上角「归档」→「返回最新」。';
     }
     render();
   }
 
-  /* ------------------------------------------------ 渲染入口 */
   function render() {
     const d = DATA;
-    document.title = `黄金日报 ${d.quote_date} · ${d.verdict.direction} ${d.verdict.confidence}%`;
+    document.title = `黄金周报 ${d.asof.week_end} · 4周${d.verdict.w4.direction} · 3月${d.verdict.m3.direction}`;
     renderHeader(d);
     renderHero(d);
     renderVerdict(d);
-    renderNextEvent(d);
+    renderChanges(d);
     renderChart(d);
     renderLevels(d);
-    renderScores(d);
+    renderScores();
     renderMacro(d);
     renderOutlook(d);
-    renderReview(d);
+    renderReview();
     $('#disclaimer').textContent = d.disclaimer || '';
     $('#foot-meta').textContent =
-      `生成于 ${d.generated_at} · 行情源:新浪财经 / FRED · 指标与结论由固定规则自动计算`;
-    $$('.card').forEach((c) => c.classList.remove('loading'));
+      `生成于 ${d.generated_at} · 行情源:新浪财经 / FRED · 周线判断基准日 ${d.asof.week_end}`;
   }
 
   function renderHeader(d) {
-    $('#hd-date').textContent = d.quote_date + (d.weekend ? ' · 周末休市' : '');
-    $('#hd-asof').textContent = '行情截至 ' + (d.asof.spot || '—');
+    $('#hd-week').textContent = `基准 ${d.asof.week_end.slice(5)} 周线`;
+    $('#hd-asof').textContent = `宏观 ${d.asof.macro.slice(5)}`;
   }
 
-  /* ------------------------------------------------ ① 价格 */
+  /* ---------------------------------------------------- 价格 */
   function renderHero(d) {
-    const m = d.market, x = m.xau;
-    $('#px-last').textContent = num(x.last, 2);
+    const m = d.market, x = m.xau || {};
+    const wk = (d.ranges || []).find((r) => r.k === '本周') || {};
+    const candles = d.chart.weekly.candles;
+    const cur = candles[candles.length - 1] || [0, 0, 0, 0];
+    const last = x.last || cur[1];
+
+    $('#px-last').textContent = num(last, 2);
     const dl = $('#px-delta');
-    dl.className = 'delta ' + cls(x.pct);
-    dl.textContent = `${x.pct >= 0 ? '▲' : '▼'} ${sign(x.pct, 2, '%')}`;
+    dl.className = 'delta ' + cls(wk.v);
+    dl.textContent = `本周 ${wk.v > 0 ? '▲' : '▼'} ${sign(wk.v, 2, '%')}`;
     $('#px-range').textContent =
-      `日内 ${num(x.low, 2)} – ${num(x.high, 2)} · 昨收 ${num(x.prev, 2)}`;
+      `本周区间 ${num(cur[2], 0)} – ${num(cur[3], 0)} · 距历史高点 ${sign(d.ath.dd, 1, '%')}(${num(d.ath.price, 0)}, ${d.ath.date})`;
 
     $('#q-gc').textContent = m.gc ? num(m.gc.last, 2) : '—';
     $('#q-autd').textContent = m.autd ? num(m.autd.last, 2) + ' 元/克' : '—';
-    $('#q-fair').textContent = m.cny_g_fair ? num(m.cny_g_fair, 1) + ' 元/克' : '—';
+    const fair = last && m.usdcny ? last * m.usdcny / 31.1035 : null;
+    $('#q-fair').textContent = fair ? num(fair, 1) + ' 元/克' : '—';
     $('#q-dxy').textContent = m.dxy ? num(m.dxy.last, 2) : '—';
     $('#q-fx').textContent = m.usdcny ? num(m.usdcny, 4) : '—';
-    const prem = m.cny_g && m.autd && m.cny_g_fair ? (m.autd.last / m.cny_g_fair - 1) * 100 : null;
-    $('#q-prem').textContent = prem === null ? '—' : sign(prem, 2, '%');
+    $('#q-prem').textContent = (m.autd && fair) ? sign((m.autd.last / fair - 1) * 100, 2, '%') : '—';
 
+    const v = d.verdict;
     const badge = $('#verdict-badge');
-    const k = d.verdict.key;
-    badge.textContent = `${d.verdict.direction} · 置信度 ${d.verdict.confidence}%`;
-    badge.className = 'hero-badge ' + (k.startsWith('bull') ? 'bull' : k.startsWith('bear') ? 'bear' : 'flat');
+    badge.textContent = `4周 ${v.w4.direction} ${v.w4.confidence}% · 3月 ${v.m3.direction} ${v.m3.confidence}%`;
+    badge.className = 'hero-badge ' + (v.w4.key.startsWith('bear') ? 'bear' : v.w4.key.startsWith('bull') ? 'bull' : 'flat');
 
     $('#range-row').innerHTML = (d.ranges || []).map((r) =>
       `<span class="chip">${esc(r.k)}<b class="${cls(r.v)}">${sign(r.v, 2, '%')}</b></span>`).join('')
-      + `<span class="chip">历史高点 ${num(d.ath.price, 0)}<b>${sign(d.ath.dd, 1, '%')}</b></span>`
-      + `<span class="chip">52 周 ${num(d.ath.lo52, 0)}–${num(d.ath.hi52, 0)}</span>`;
+      + `<span class="chip">52 周区间<b>${num(d.ath.lo52, 0)}–${num(d.ath.hi52, 0)}</b></span>`
+      + `<span class="chip">周线 RSI<b>${num(d.indicators.weekly.rsi, 1)}</b></span>`;
   }
 
-  /* ------------------------------------------------ ② 结论 */
+  /* ---------------------------------------------------- 判断 */
   function renderVerdict(d) {
     const v = d.verdict;
-    $('#v-dir').textContent = v.direction;
-    $('#v-dir').style.color = v.key.startsWith('bear') ? '#5fe0b0'
-      : v.key.startsWith('bull') ? '#ff8a99' : COLORS.gold2;
-    $('#v-consist').textContent = `五维得分 ${d.scores.total > 0 ? '+' : ''}${d.scores.total} · 信号一致 ${d.scores.consistency.agree}/${d.scores.consistency.total}`;
-    $('#v-conf-tag').textContent = `置信度 ${v.confidence}%`;
-    $('#v-meter').style.width = Math.max(2, v.confidence) + '%';
-    $('#v-headline').textContent = v.headline;
+    const fill = (id, val) => { const el = $(id); if (el) el.style.width = Math.max(3, Math.min(100, val)) + '%'; };
+    const colorFor = (key) => (key.startsWith('bear') ? '#5fe0b0' : key.startsWith('bull') ? '#ff8a99' : C.gold2);
+
+    $('#v-asof').textContent = `基准:${d.asof.week_end} 周线收盘 · 覆盖 ${d.asof.next_week}`;
+
+    $('#v4-dir').textContent = v.w4.direction;
+    $('#v4-dir').style.color = colorFor(v.w4.key);
+    $('#v4-conf').textContent = `置信度 ${v.w4.confidence}% · 得分 ${d.scores.total > 0 ? '+' : ''}${d.scores.total} · 信号一致 ${d.scores.agree}/${d.scores.active}`;
+    fill('#v4-meter', v.w4.confidence);
+    $('#v4-headline').textContent = v.w4.headline;
+    $('#v4-target').textContent = `${num(v.w4.target[0], 0)} – ${num(v.w4.target[1], 0)}`;
+    $('#v4-inv').textContent = '失效:' + v.w4.invalidate;
+
+    $('#m3-dir').textContent = v.m3.direction;
+    $('#m3-dir').style.color = colorFor(v.m3.key);
+    $('#m3-conf').textContent = `置信度 ${v.m3.confidence}% · 得分 ${d.scores_monthly.total > 0 ? '+' : ''}${d.scores_monthly.total}`;
+    fill('#m3-meter', v.m3.confidence);
+    $('#m3-headline').textContent = v.m3.headline;
+    $('#m3-target').textContent = `${num(v.m3.target[0], 0)} – ${num(v.m3.target[1], 0)}`;
+    $('#m3-inv').textContent = '失效:' + v.m3.invalidate;
+
     $('#v-bias').textContent = v.bias;
-    $('#v-invalidate').textContent = v.invalidate;
-
-    const L = v.key_levels;
-    $('#v-chips').innerHTML = [
-      ['R2', L.R2, 'r'], ['R1', L.R1, 'r'],
-      ['S1', L.S1, 's'], ['S2', L.S2, 's']
-    ].map(([k, val, t]) => `<div class="lc ${t}"><span>${k}</span><b>${num(val, 0)}</b></div>`).join('')
-      + d.levels.resistance.slice(0, 1).map((r) => `<div class="lc"><span>R1 强度</span><b>${'★'.repeat(r.stars)}</b></div>`).join('')
-      + d.levels.support.slice(0, 1).map((r) => `<div class="lc"><span>S1 强度</span><b>${'★'.repeat(r.stars)}</b></div>`).join('');
-
-    $('#v-paths').innerHTML = (v.paths || []).map((p) =>
+    $('#v-paths').innerHTML = (v.w4.paths || []).map((p) =>
       `<li class="${p.dir > 0 ? 'up' : p.dir < 0 ? 'down' : 'flat'}">${esc(p.cond)} → <b>${esc(p.then)}</b></li>`).join('');
-  }
 
-  function renderNextEvent(d) {
+    if (d.conflict) {
+      const box = $('#v-conflict');
+      if (box) { box.hidden = false; box.textContent = d.conflict; }
+    }
+
     const e = d.next_event;
-    const box = $('#next-ev');
-    if (!e) { box.hidden = true; return; }
-    box.hidden = false;
-    const stars = '★'.repeat(Math.max(1, Math.min(5, e.importance || 3)));
-    box.innerHTML = `下一个关键事件 <b>${esc(e.date)} ${esc(e.time_cst || '')}</b> ${esc(e.event)}`
-      + ` <span class="ev-imp">${stars}</span>`
-      + (e.consensus ? `<br>市场预期:${esc(e.consensus)}` : '')
-      + (e.bias ? `<br>${esc(e.bias)}` : '');
+    if (e) {
+      $('#next-ev').hidden = false;
+      $('#next-ev').innerHTML = `下一个关键事件 <b>${esc(e.date)} ${esc(e.time_cst || '')}</b> ${esc(e.event)}`
+        + ` <span class="ev-imp">${'★'.repeat(Math.max(1, Math.min(5, e.importance || 3)))}</span>`
+        + (e.consensus ? `<br>市场预期:${esc(e.consensus)}` : '');
+    }
   }
 
-  /* ------------------------------------------------ ③ 图表 */
+  /* ---------------------------------------------------- 本周变化 */
+  function renderChanges(d) {
+    $('#changes').innerHTML = (d.week_change || []).map((c) => `
+      <div class="chg">
+        <span class="chg-k">${esc(c.k)}</span>
+        <span class="chg-v ${c.dir > 0 ? 'up' : c.dir < 0 ? 'down' : ''}">${esc(c.v)}</span>
+        <span class="chg-n">${esc(c.note || '')}</span>
+      </div>`).join('');
+  }
+
+  /* ---------------------------------------------------- 图表 */
   function renderChart(d) {
     const data = d.chart[tf];
-    $('#chart-legend').innerHTML = [
-      ['MA20', COLORS.gold], ['MA60', COLORS.blue], ['MA120', COLORS.purple],
-      ['布林带', COLORS.dull], ['阻力/支撑', '#ff8a99']
-    ].map(([t, c]) => `<span><i style="background:${c}"></i>${t}</span>`).join('')
-      + `<span style="margin-left:auto">${tf === 'daily' ? '日线' : '周线'} · ${data.dates.length} 根</span>`;
+    const keys = MA_KEYS[tf];
+    $('#chart-legend').innerHTML = keys.map((k, i) =>
+      `<span><i style="background:${MA_COLORS[i]}"></i>MA${k}</span>`).join('')
+      + `<span><i style="background:${C.dull}"></i>布林带</span>`
+      + `<span><i style="background:#ff8a99"></i>阻力/支撑</span>`
+      + `<span style="margin-left:auto">${tf === 'weekly' ? '周线' : tf === 'monthly' ? '月线' : '日线'} · ${data.dates.length} 根</span>`;
 
-    const t = d.trend;
+    const s = d.structure;
     $('#trend-tag').innerHTML =
-      `日线 <b>${t.d.dir === 'up' ? '↑ 偏多' : '↓ 偏空'}</b> · 周线 <b>${t.w.dir === 'up' ? '↑ 偏多' : '↓ 偏空'}</b> · ${esc(t.resonance)}`;
+      `周线 <b>${s.weekly.dir === 'up' ? '↑' : s.weekly.dir === 'down' ? '↓' : '→'} ${esc(s.weekly.label)}</b>`
+      + ` · 月线 <b>${s.monthly.dir === 'up' ? '↑' : s.monthly.dir === 'down' ? '↓' : '→'} ${esc(s.monthly.label)}</b>`;
 
     $('#patterns').innerHTML = (d.patterns || []).map((p) =>
       `<span class="pat ${p.dir > 0 ? 'bull' : p.dir < 0 ? 'bear' : ''}" title="${esc(p.desc)}">${esc(p.name)}</span>`).join('')
       || '<span class="pat">暂无显著形态</span>';
 
-    if (!window.echarts) {
-      $('#chart').innerHTML = '<p class="note">图表库加载失败</p>';
-      return;
-    }
+    if (!window.echarts) { $('#chart').innerHTML = '<p class="note">图表库加载失败</p>'; return; }
     if (!chart) {
-      chart = echarts.init($('#chart'), null, { renderer: 'canvas' });
-      window.addEventListener('resize', () => chart.resize());
+      chart = echarts.init($('#chart'));
+      window.addEventListener('resize', () => { chart.resize(); if (radarChart) radarChart.resize(); });
     }
     chart.setOption(buildOption(d, data), true);
     applyZoom(zoomMonths);
   }
 
   function buildOption(d, data) {
-    const dates = data.dates;
-    const k = data.candles;
-    const L = d.levels;
-    const isMobile = window.innerWidth < 700;
-    const rightPad = isMobile ? 46 : 58;
-
-    const markLines = [];
-    (L.resistance || []).forEach((r, idx) => markLines.push({
-      yAxis: r.price, label: idx === 0 ? undefined : { show: false },
-      lineStyle: { color: 'rgba(246,70,93,.55)', type: 'dashed', width: 1 },
-      label: { show: idx === 0, formatter: `${r.label} ${num(r.price, 0)}`, position: 'insideStartTop', color: '#ff8a99', fontSize: 10, distance: 2, backgroundColor: 'rgba(10,12,16,.78)', padding: [1, 3] }
+    const L = d.levels, keys = MA_KEYS[tf], dates = data.dates, k = data.candles;
+    const pad = window.innerWidth < 700 ? 46 : 58;
+    const marks = [];
+    (L.resistance || []).forEach((r, i) => marks.push({
+      yAxis: r.price,
+      label: { show: i === 0, formatter: `${r.label} ${num(r.price, 0)}`, position: 'insideStartTop', color: '#ff8a99', fontSize: 10, distance: 2, backgroundColor: 'rgba(10,12,16,.78)', padding: [1, 3] },
+      lineStyle: { color: 'rgba(246,70,93,.5)', type: 'dashed', width: 1 }
     }));
-    (L.support || []).forEach((r, idx) => markLines.push({
-      yAxis: r.price, label: idx === 0 ? undefined : { show: false },
-      lineStyle: { color: 'rgba(14,203,129,.55)', type: 'dashed', width: 1 },
-      label: { show: idx === 0, formatter: `${r.label} ${num(r.price, 0)}`, position: 'insideStartBottom', color: '#5fe0b0', fontSize: 10, distance: 2, backgroundColor: 'rgba(10,12,16,.78)', padding: [1, 3] }
+    (L.support || []).forEach((r, i) => marks.push({
+      yAxis: r.price,
+      label: { show: i === 0, formatter: `${r.label} ${num(r.price, 0)}`, position: 'insideStartBottom', color: '#5fe0b0', fontSize: 10, distance: 2, backgroundColor: 'rgba(10,12,16,.78)', padding: [1, 3] },
+      lineStyle: { color: 'rgba(14,203,129,.5)', type: 'dashed', width: 1 }
     }));
 
-    const line = (name, arr, color, width, dash) => ({
+    const line = (name, arr, color, w) => ({
       name, type: 'line', data: arr, symbol: 'none', smooth: false,
-      lineStyle: { width: width || 1.2, color, type: dash ? 'dashed' : 'solid' },
-      itemStyle: { color }, emphasis: { disabled: true }, z: 3, connectNulls: true
+      lineStyle: { width: w || 1.2, color }, itemStyle: { color },
+      emphasis: { disabled: true }, connectNulls: true, z: 3
     });
 
+    const fmtDate = (v) => (tf === 'monthly' ? v.slice(0, 7) : tf === 'weekly' ? v.slice(2, 7) : v.slice(5));
+
     return {
-      animation: false,
-      backgroundColor: 'transparent',
-      textStyle: { color: COLORS.muted, fontSize: 10 },
+      animation: false, backgroundColor: 'transparent',
+      textStyle: { color: C.muted, fontSize: 10 },
       grid: [
-        { left: 8, right: rightPad, top: 10, height: '54%' },
-        { left: 8, right: rightPad, top: '66%', height: '12%' },
-        { left: 8, right: rightPad, top: '82%', height: '11%' }
+        { left: 8, right: pad, top: 10, height: '54%' },
+        { left: 8, right: pad, top: '66%', height: '12%' },
+        { left: 8, right: pad, top: '82%', height: '11%' }
       ],
       axisPointer: { link: [{ xAxisIndex: 'all' }], label: { backgroundColor: '#2a3444' } },
       tooltip: {
         trigger: 'axis', confine: true, backgroundColor: 'rgba(13,18,26,.96)',
-        borderColor: '#232c3a', borderWidth: 1, textStyle: { color: COLORS.txt, fontSize: 11 },
+        borderColor: '#232c3a', textStyle: { color: C.txt, fontSize: 11 },
         axisPointer: { type: 'cross', crossStyle: { color: '#4a5568' }, lineStyle: { color: '#4a5568', type: 'dashed' } },
-        formatter(params) {
-          const i = params[0].dataIndex;
-          const c = k[i]; if (!c) return '';
+        formatter(ps) {
+          const i = ps[0].dataIndex, c = k[i];
+          if (!c) return '';
           const prev = i > 0 ? k[i - 1][1] : c[0];
           const pct = (c[1] / prev - 1) * 100;
-          const row = (a, b, color) => `<div style="display:flex;justify-content:space-between;gap:14px">
-              <span style="color:#8b96a8">${a}</span><b style="color:${color || '#e9edf4'}">${b}</b></div>`;
-          let html = `<div style="font-weight:600;margin-bottom:4px">${dates[i]}</div>`;
-          html += row('开', num(c[0], 2)) + row('高', num(c[3], 2)) + row('低', num(c[2], 2))
-            + row('收', num(c[1], 2)) + row('涨跌', sign(pct, 2, '%'), pct >= 0 ? '#ff8a99' : '#5fe0b0');
-          if (data.ma20 && data.ma20[i] != null) html += row('MA20', num(data.ma20[i], 0));
-          if (data.ma60 && data.ma60[i] != null) html += row('MA60', num(data.ma60[i], 0));
-          if (data.rsi && data.rsi[i] != null) html += row('RSI', num(data.rsi[i], 1));
-          if (data.macdHist && data.macdHist[i] != null) html += row('MACD 柱', sign(data.macdHist[i], 1));
-          return html;
+          const row = (a, b, col) => `<div style="display:flex;justify-content:space-between;gap:14px">
+            <span style="color:#8b96a8">${a}</span><b style="color:${col || C.txt}">${b}</b></div>`;
+          let h = `<div style="font-weight:600;margin-bottom:4px">${dates[i]}</div>`;
+          h += row('开', num(c[0], 2)) + row('高', num(c[3], 2)) + row('低', num(c[2], 2))
+            + row('收', num(c[1], 2)) + row('涨跌', sign(pct, 2, '%'), pct >= 0 ? C.up : C.down);
+          keys.forEach((n) => { const v = data.ma[n] && data.ma[n][i]; if (v != null) h += row('MA' + n, num(v, 0)); });
+          if (data.rsi[i] != null) h += row('RSI', num(data.rsi[i], 1));
+          if (data.macdHist[i] != null) h += row('MACD柱', sign(data.macdHist[i], 1));
+          return h;
         }
       },
       xAxis: [0, 1, 2].map((g) => ({
         type: 'category', gridIndex: g, data: dates, boundaryGap: true,
-        axisLine: { lineStyle: { color: '#232c3a' } },
-        axisTick: { show: false },
+        axisLine: { lineStyle: { color: '#232c3a' } }, axisTick: { show: false },
         splitLine: { show: false },
-        axisLabel: {
-          show: g === 2, color: '#5f6b7d', fontSize: 10,
-          formatter: (v) => (tf === 'weekly' ? v.slice(2, 7) : v.slice(5))
-        },
+        axisLabel: { show: g === 2, color: '#5f6b7d', fontSize: 10, formatter: fmtDate },
         axisPointer: { label: { show: g === 2 } }
       })),
       yAxis: [
-        {
-          scale: true, gridIndex: 0, position: 'right',
-          axisLine: { show: false }, axisTick: { show: false },
+        { scale: true, gridIndex: 0, position: 'right', axisLine: { show: false }, axisTick: { show: false },
           splitLine: { lineStyle: { color: 'rgba(255,255,255,.05)', type: 'dashed' } },
-          axisLabel: { color: '#5f6b7d', fontSize: 10, formatter: (v) => v >= 1000 ? (v / 1000).toFixed(1) + 'k' : v }
-        },
+          axisLabel: { color: '#5f6b7d', fontSize: 10, formatter: (v) => (v >= 1000 ? (v / 1000).toFixed(1) + 'k' : v) } },
         { scale: true, gridIndex: 1, position: 'right', axisLine: { show: false }, axisTick: { show: false },
           splitLine: { show: false }, axisLabel: { show: false } },
         { min: 0, max: 100, gridIndex: 2, position: 'right', axisLine: { show: false }, axisTick: { show: false },
           splitLine: { lineStyle: { color: 'rgba(255,255,255,.04)', type: 'dashed' } },
           axisLabel: { color: '#5f6b7d', fontSize: 9, interval: 1 } }
       ],
-      dataZoom: [
-        { type: 'inside', xAxisIndex: [0, 1, 2], start: 0, end: 100, minValueSpan: 8 },
-        { type: 'slider', show: false, xAxisIndex: [0, 1, 2] }
-      ],
+      dataZoom: [{ type: 'inside', xAxisIndex: [0, 1, 2], start: 0, end: 100, minValueSpan: 6 },
+        { type: 'slider', show: false, xAxisIndex: [0, 1, 2] }],
       series: [
-        {
-          name: 'K线', type: 'candlestick', data: k, xAxisIndex: 0, yAxisIndex: 0,
-          itemStyle: {
-            color: COLORS.up, color0: COLORS.down,
-            borderColor: COLORS.up, borderColor0: COLORS.down, borderWidth: 1
-          },
-          markLine: {
-            symbol: 'none', silent: true, animation: false,
-            label: { distance: 4 },
-            data: markLines
-          }
-        },
-        line('MA20', data.ma20, COLORS.gold, 1.3),
-        line('MA60', data.ma60, COLORS.blue, 1.1),
-        line('MA120', data.ma120, COLORS.purple, 1.1),
-        line('BOLL上', data.bollUp, COLORS.dull, 0.9, true),
-        line('BOLL下', data.bollLow, COLORS.dull, 0.9, true),
-        {
-          name: 'MACD', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: data.macdHist,
-          itemStyle: { color: (p) => (p.value >= 0 ? COLORS.up : COLORS.down) }, barWidth: '60%'
-        },
-        Object.assign(line('DIF', data.macd, COLORS.gold, 1), { xAxisIndex: 1, yAxisIndex: 1 }),
-        Object.assign(line('DEA', data.macdSig, COLORS.blue, 1), { xAxisIndex: 1, yAxisIndex: 1 }),
-        Object.assign(line('RSI', data.rsi, COLORS.purple, 1.2), {
+        { name: 'K线', type: 'candlestick', data: k, xAxisIndex: 0, yAxisIndex: 0,
+          itemStyle: { color: C.up, color0: C.down, borderColor: C.up, borderColor0: C.down, borderWidth: 1 },
+          markLine: { symbol: 'none', silent: true, animation: false, data: marks } },
+        ...keys.map((n, i) => line('MA' + n, data.ma[n], MA_COLORS[i], 1.2)),
+        line('BOLL上', data.bollUp, C.dull, 0.9),
+        line('BOLL下', data.bollLow, C.dull, 0.9),
+        { name: 'MACD', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: data.macdHist, barWidth: '60%',
+          itemStyle: { color: (p) => (p.value >= 0 ? C.up : C.down) } },
+        Object.assign(line('DIF', data.macd, C.gold, 1), { xAxisIndex: 1, yAxisIndex: 1 }),
+        Object.assign(line('DEA', data.macdSig, C.blue, 1), { xAxisIndex: 1, yAxisIndex: 1 }),
+        Object.assign(line('RSI', data.rsi, C.purple, 1.2), {
           xAxisIndex: 2, yAxisIndex: 2,
-          markLine: {
-            symbol: 'none', silent: true, animation: false, label: { show: false },
-            data: [
-              { yAxis: 70, lineStyle: { color: 'rgba(246,70,93,.35)', type: 'dashed', width: 1 } },
-              { yAxis: 30, lineStyle: { color: 'rgba(14,203,129,.35)', type: 'dashed', width: 1 } }
-            ]
-          }
+          markLine: { symbol: 'none', silent: true, animation: false, label: { show: false },
+            data: [{ yAxis: 70, lineStyle: { color: 'rgba(246,70,93,.3)', type: 'dashed', width: 1 } },
+                   { yAxis: 30, lineStyle: { color: 'rgba(14,203,129,.3)', type: 'dashed', width: 1 } }] }
         })
       ]
     };
@@ -302,71 +278,70 @@
 
   function applyZoom(months) {
     if (!chart || !DATA) return;
-    const data = DATA.chart[tf];
-    const n = data.dates.length;
-    let bars = n;
-    if (months > 0) bars = Math.min(n, Math.round(months * (tf === 'daily' ? 21 : 4.33)));
-    const start = Math.max(0, (1 - bars / n) * 100);
-    chart.dispatchAction({ type: 'dataZoom', start, end: 100 });
+    const data = DATA.chart[tf], n = data.dates.length;
+    const bars = months > 0 ? Math.min(n, Math.round(months * PER_MONTH[tf])) : n;
+    chart.dispatchAction({ type: 'dataZoom', start: Math.max(0, (1 - bars / n) * 100), end: 100 });
   }
 
-  /* ------------------------------------------------ ④ 价位 */
+  /* ---------------------------------------------------- 价位 */
   function renderLevels(d) {
     const L = d.levels;
     const rows = [];
     [...L.resistance].reverse().forEach((r) => rows.push(['r', r]));
-    rows.push(['now', { price: d.market.xau.last, label: '现价', stars: 0 }]);
+    rows.push(['now', { price: d.tracking.price, label: '现价' }]);
     L.support.forEach((r) => rows.push(['s', r]));
-    $('#lv-body').innerHTML = rows.map(([type, r]) => {
-      if (type === 'now') {
+
+    $('#lv-body').innerHTML = rows.map(([t, r]) => {
+      if (t === 'now') {
         return `<tr><td class="px">${num(r.price, 2)}</td><td>现价</td><td>—</td><td>—</td>
-                <td class="basis">当日/隔夜最新报价</td><td class="meaning">—</td></tr>`;
+          <td class="basis">最新报价</td><td class="meaning">—</td></tr>`;
       }
-      return `<tr class="${type}">
-        <td class="px">${num(r.price, 2)}</td>
-        <td>${r.label}</td>
+      return `<tr class="${t}"><td class="px">${num(r.price, 2)}</td>
+        <td>${r.label}<span class="tf">${r.tf}线</span></td>
         <td><span class="stars">${'★'.repeat(r.stars)}${'☆'.repeat(5 - r.stars)}</span></td>
-        <td>${sign(r.dist_pct, 2, '%')}</td>
-        <td class="basis">${esc((r.basis || []).join(' · '))}</td>
-        <td class="meaning">${esc(r.meaning || '')}</td>
-      </tr>`;
+        <td>${sign(r.dist_pct, 2, '%')}</td><td class="basis">${esc((r.basis || []).join(' · '))}</td>
+        <td class="meaning">${esc(r.meaning || '')}</td></tr>`;
     }).join('');
-    $('#lv-cards').innerHTML = rows.map(([type, r]) => {
-      if (type === 'now') {
-        return `<div class="lvc now"><div class="lvc-h"><span class="lvc-lb">现价</span><b>${num(r.price, 2)}</b>
-          <span class="lvc-d">最新报价</span></div></div>`;
+
+    $('#lv-cards').innerHTML = rows.map(([t, r]) => {
+      if (t === 'now') {
+        return `<div class="lvc now"><div class="lvc-h"><span class="lvc-lb">现价</span><b>${num(r.price, 2)}</b><span class="lvc-d">最新</span></div></div>`;
       }
-      return `<div class="lvc ${type}">
-        <div class="lvc-h"><span class="lvc-lb">${r.label}</span><b>${num(r.price, 2)}</b>
-          <span class="stars">${'★'.repeat(r.stars)}${'☆'.repeat(5 - r.stars)}</span>
-          <span class="lvc-d ${cls(r.dist_pct)}">${sign(r.dist_pct, 2, '%')}</span></div>
+      return `<div class="lvc ${t}"><div class="lvc-h"><span class="lvc-lb">${r.label}</span><b>${num(r.price, 0)}</b>
+        <span class="tf">${r.tf}线</span>
+        <span class="stars">${'★'.repeat(r.stars)}${'☆'.repeat(5 - r.stars)}</span>
+        <span class="lvc-d ${cls(r.dist_pct)}">${sign(r.dist_pct, 2, '%')}</span></div>
         <div class="lvc-b">${esc((r.basis || []).join(' · '))}</div>
         <div class="lvc-m">${esc(r.meaning || '')}</div></div>`;
     }).join('');
+
     $('#pivot-row').innerHTML =
-      `枢轴点(前一根K线)<b> P ${num(L.pivot.P, 1)}</b> · <b>R1 ${num(L.pivot.R1, 1)}</b> · <b>S1 ${num(L.pivot.S1, 1)}</b>`
-      + `　|　ATR(14) ${num(d.indicators.atr, 1)} 美元(${num(d.indicators.atr_pct, 2)}%)`;
+      `周线 ATR ${num(d.indicators.weekly.atr, 0)} 美元(${num(d.indicators.weekly.atr_pct, 1)}%)`
+      + ` · 周线 RSI ${num(d.indicators.weekly.rsi, 1)}`
+      + ` · 月线 RSI ${num(d.indicators.monthly.rsi, 1)}`
+      + `　|　中期决策位 R ${num(d.decision.R, 0)} / S ${num(d.decision.S, 0)}`;
   }
 
-  /* ------------------------------------------------ ⑤ 打分 */
-  function renderScores(d) {
-    const s = d.scores;
-    $('#score-total').textContent = `总分 ${s.total > 0 ? '+' : ''}${s.total} · ${s.label}`;
-
+  /* ---------------------------------------------------- 打分 */
+  function renderScores() {
+    const s = scTab === 'weekly' ? DATA.scores : DATA.scores_monthly;
+    const colorFor = (k) => (k.startsWith('bear') ? '#5fe0b0' : k.startsWith('bull') ? '#ff8a99' : C.gold2);
     $('#score-bars').innerHTML = s.dims.map((x) => {
       const w = Math.min(50, Math.abs(x.score) / 2);
-      const style = x.score >= 0 ? `left:50%;width:${w}%` : `left:${50 - w}%;width:${w}%`;
+      const left = x.score >= 0 ? 50 : 50 - w;
       return `<div class="sb-row">
         <span class="sb-name">${x.name} <span style="color:#3f4855">${Math.round(x.weight * 100)}%</span></span>
-        <span class="sb-track"><i class="sb-fill ${x.score >= 0 ? 'pos' : 'neg'}" style="${style}"></i></span>
+        <span class="sb-track"><i class="sb-fill ${x.score >= 0 ? 'pos' : 'neg'}" style="left:${left}%;width:${w}%"></i></span>
         <span class="sb-val ${x.score > 0 ? 'ok' : x.score < 0 ? 'no' : ''}">${x.score > 0 ? '+' : ''}${x.score}</span>
       </div>`;
-    }).join('');
+    }).join('') + `<div class="sb-total">合计 <b style="color:${colorFor(s.key)}">${s.total > 0 ? '+' : ''}${s.total}</b>
+      · ${esc(s.label)} · ${esc(s.horizon)} · 置信度 ${s.confidence}%</div>`;
 
     $('#evidence').innerHTML = s.dims.map((x) => `
       <details class="evd">
-        <summary>${x.name}维度 · ${x.evidence.length} 条信号<span class="e-score ${x.score > 0 ? 'ok' : x.score < 0 ? 'no' : ''}">${x.score > 0 ? '+' : ''}${x.score}</span></summary>
-        <ul>${x.evidence.map((e) => `<li>${esc(e.evidence)}</li>`).join('')}</ul>
+        <summary>${x.name}维度 · ${x.evidence.length} 条信号
+          <span class="e-score ${x.score > 0 ? 'ok' : x.score < 0 ? 'no' : ''}">${x.score > 0 ? '+' : ''}${x.score}</span></summary>
+        <ul>${x.evidence.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>
       </details>`).join('');
 
     if (!window.echarts) return;
@@ -375,198 +350,177 @@
       backgroundColor: 'transparent',
       radar: {
         radius: '60%', center: ['50%', '50%'],
-        indicator: s.dims.map((x) => { return { name: x.name.replace('情绪资金', '情绪'), max: 100, min: 0 }; }),
-        axisName: { color: COLORS.muted, fontSize: 10.5 },
+        indicator: s.dims.map((x) => ({ name: x.name, max: 100 })),
+        axisName: { color: C.muted, fontSize: 10.5 },
         splitLine: { lineStyle: { color: 'rgba(255,255,255,.07)' } },
         splitArea: { areaStyle: { color: ['rgba(255,255,255,.015)', 'rgba(255,255,255,.03)'] } },
         axisLine: { lineStyle: { color: 'rgba(255,255,255,.07)' } }
       },
       series: [{
         type: 'radar', symbolSize: 3,
-        data: [{
-          value: s.dims.map((x) => (x.score + 100) / 2),
-          name: '维度强度',
-          lineStyle: { color: COLORS.gold, width: 1.6 },
-          itemStyle: { color: COLORS.gold },
-          areaStyle: { color: 'rgba(226,180,92,.16)' }
-        }]
-      }],
-      tooltip: { show: false }
+        data: [{ value: s.dims.map((x) => (x.score + 100) / 2), name: s.label,
+          lineStyle: { color: C.gold, width: 1.6 }, itemStyle: { color: C.gold },
+          areaStyle: { color: 'rgba(226,180,92,.16)' } }]
+      }]
     }, true);
-    window.addEventListener('resize', () => radarChart && radarChart.resize());
   }
 
-  /* ------------------------------------------------ ⑥ 宏观 */
+  /* ---------------------------------------------------- 宏观 */
   function renderMacro(d) {
-    const fr = d.asof.fred;
-    $('#macro-asof').textContent = `FRED 数据截至 ${fr}`;
+    $('#macro-asof').textContent = `FRED 截至 ${d.asof.macro} · 变化按 60 日`;
+    $('#macro-grid').innerHTML = (d.macro || []).map((m) => `
+      <div class="mc"><div class="mc-k">${esc(m.name)}</div>
+        <div class="mc-v">${esc(m.value)}<small>${esc(m.unit || '')}</small></div>
+        <div class="mc-c"><span class="${cls(parseFloat(m.chg))}">${esc(m.chg)}</span>
+          <span style="color:#5f6b7d">${esc(m.span)}</span></div>
+        <div class="mc-read">${esc(m.read)}</div></div>`).join('');
+
     const f = (d.outlook && d.outlook.flows) || {};
-    const flowRows = [
+    const rows = [
       ['SPDR 黄金 ETF 持仓', f.gld_tonnes, f.gld_note, '日度'],
       ['CFTC 管理基金净多', f.cot, '', '周度'],
       ['央行购金', f.cb_buying, '', '季度/月度']
     ].filter((x) => x[1]);
-    $('#flows').innerHTML = flowRows.length ? flowRows.map(([k, v, note, freq]) => `
-      <div class="fl">
-        <div class="fl-k">${esc(k)}<span>${esc(freq)}</span></div>
-        <div class="fl-v">${esc(v)}${note ? ' — ' + esc(note) : ''}</div>
-      </div>`).join('') + `<p class="note">资金面数据为人工/周度维护(见 content/outlook.json),非实时。</p>`
-      : '<p class="note">资金面数据待补充。</p>';
-
-    $('#macro-grid').innerHTML = (d.macro || []).map((m) => `
-      <div class="mc">
-        <div class="mc-k">${esc(m.name)}</div>
-        <div class="mc-v">${esc(m.value)}<small>${esc(m.unit || '')}</small></div>
-        <div class="mc-c"><span class="${cls(parseFloat(m.chg))}">${esc(m.chg)}</span><span style="color:#5f6b7d">${esc(m.span)}</span></div>
-        <div class="mc-read">${esc(m.read)}</div>
-      </div>`).join('');
+    $('#flows').innerHTML = rows.length ? rows.map(([k, v, note, freq]) => `
+      <div class="fl"><div class="fl-k">${esc(k)}<span>${esc(freq)}</span></div>
+        <div class="fl-v">${esc(v)}${note ? ' — ' + esc(note) : ''}</div></div>`).join('')
+      + '<p class="note">资金面为人工/周度维护(见 content/outlook.json),非实时。</p>'
+      : '';
   }
 
-  /* ------------------------------------------------ ⑦ 前瞻 */
+  /* ---------------------------------------------------- 前瞻 */
   const OL_TABS = {
+    calendar: { title: '未来事件日历', note: '标「待确认」的日期以官方日历为准;中期视角只需盯 ★★★★ 以上' },
     drivers: { title: '近期驱动(过去 30 天)', note: '按时间倒序,带来源链接' },
-    calendar: { title: '未来事件日历', note: '标记「待确认」的日期需以官方日历为准' },
-    forecasts: { title: '机构观点与目标价', note: '按发布时间排序,关注观点变化而非单点目标' },
-    rumors: { title: '未证实推测(与事实严格分开)', note: '可信度 A=一手数据 / B=主流媒体研报 / C=未具名消息' },
-    scenarios: { title: '三情景推演', note: '每日校验:当前价位落在哪个情景' },
-    themes: { title: '结构性主题', note: '慢变量,每周检查是否有新信息' }
+    forecasts: { title: '机构观点与目标价', note: '看观点变化(上调/下调)比看单点目标更有用' },
+    rumors: { title: '未证实推测', note: '可信度 A=一手数据 / B=主流媒体研报 / C=未具名消息' },
+    scenarios: { title: '三情景推演(未来 3 个月)', note: '每周校验:当前价位落在哪个情景' },
+    themes: { title: '结构性主题', note: '慢变量,每月检查是否有新信息' }
   };
-  let olTab = 'calendar';
 
   function renderOutlook(d) {
     const o = d.outlook || {};
     const t = OL_TABS[olTab] || OL_TABS.calendar;
     let html = `<div class="ol-title">${t.title}<small>${t.note}</small></div>`;
-    const empty = (msg) => `<p class="note">${msg}</p>`;
-
-    if (olTab === 'drivers') {
-      const dr = (o.drivers || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-      html += dr.length ? `<div class="ev">${dr.map((x) => `
-        <div class="ev-item">
-          <div class="ev-top">
-            <span class="ev-date">${esc(x.date)}</span>
-            <span class="bias-${x.impact || 'neutral'}">${x.impact === 'bull' ? '利多' : x.impact === 'bear' ? '利空' : '中性'}</span>
-            <span style="margin-left:auto;color:#5f6b7d">${esc(x.source || '')}</span>
-          </div>
-          <div class="ev-title">${esc(x.title)}</div>
-          <div class="ev-detail">${esc(x.detail)}</div>
-          ${x.url ? `<div class="ev-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">原文</a></div>` : ''}
-        </div>`).join('')}</div>` : empty('暂无驱动信息。');
-    }
+    const empty = (m) => `<p class="note">${m}</p>`;
+    const link = (u) => (u ? `<div class="ev-src"><a href="${esc(u)}" target="_blank" rel="noopener">原文</a></div>` : '');
 
     if (olTab === 'calendar') {
       const ev = (o.calendar || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
       html += ev.length ? `<div class="ev">${ev.map((e) => `
         <div class="ev-item">
-          <div class="ev-top">
-            <span class="ev-date">${esc(e.date)}${e.time_cst ? ' ' + esc(e.time_cst) : ''}</span>
+          <div class="ev-top"><span class="ev-date">${esc(e.date)}${e.time_cst ? ' ' + esc(e.time_cst) : ''}</span>
             <span class="ev-imp">${'★'.repeat(Math.max(1, Math.min(5, e.importance || 3)))}</span>
             ${e.confirmed === false ? '<span class="unconfirmed">待确认</span>' : ''}
-            <span class="bias-${e.bias_key || 'neutral'}">${esc(e.bias || '')}</span>
-          </div>
+            <span class="bias-${e.bias_key || 'neutral'}">${esc(e.bias || '')}</span></div>
           <div class="ev-title">${esc(e.event)}</div>
           ${e.consensus ? `<div class="ev-detail">市场预期:${esc(e.consensus)}</div>` : ''}
           ${e.note ? `<div class="ev-detail">${esc(e.note)}</div>` : ''}
-        </div>`).join('')}</div>` : empty('暂无事件,请在 content/outlook.json 维护。');
+        </div>`).join('')}</div>` : empty('暂无事件。');
     }
-
+    if (olTab === 'drivers') {
+      const dr = (o.drivers || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      html += dr.length ? `<div class="ev">${dr.map((x) => `
+        <div class="ev-item"><div class="ev-top"><span class="ev-date">${esc(x.date)}</span>
+          <span class="bias-${x.impact || 'neutral'}">${x.impact === 'bull' ? '利多' : x.impact === 'bear' ? '利空' : '中性'}</span>
+          <span style="margin-left:auto;color:#5f6b7d">${esc(x.source || '')}</span></div>
+          <div class="ev-title">${esc(x.title)}</div><div class="ev-detail">${esc(x.detail)}</div>${link(x.url)}</div>`).join('')}</div>`
+        : empty('暂无驱动信息。');
+    }
     if (olTab === 'forecasts') {
       const fc = o.forecasts || [];
       html += fc.length ? `<div class="ev">${fc.map((f) => `
-        <div class="ev-item">
-          <div class="ev-top">
-            <span class="ev-date">${esc(f.institution || '')}</span>
-            <span>${esc(f.stance || '')}</span>
-            <span style="margin-left:auto;color:#5f6b7d">${esc(f.published || '')}</span>
-          </div>
+        <div class="ev-item"><div class="ev-top"><span class="ev-date">${esc(f.institution || '')}</span>
+          <span>${esc(f.stance || '')}</span><span style="margin-left:auto;color:#5f6b7d">${esc(f.published || '')}</span></div>
           <div class="ev-title">目标 ${esc(f.target || '—')} <span style="color:#5f6b7d;font-size:11px">${esc(f.horizon || '')}</span></div>
-          ${f.note ? `<div class="ev-detail">${esc(f.note)}</div>` : ''}
-          ${f.url ? `<div class="ev-src"><a href="${esc(f.url)}" target="_blank" rel="noopener">来源</a></div>` : ''}
-        </div>`).join('')}</div>` : empty('暂无机构观点。建议人工维护:机构 / 目标价 / 时间窗口 / 发布日期。');
+          ${f.note ? `<div class="ev-detail">${esc(f.note)}</div>` : ''}${link(f.url)}</div>`).join('')}</div>`
+        : empty('暂无机构观点。');
     }
-
     if (olTab === 'rumors') {
       const ru = o.rumors || [];
       html += ru.length ? `<div class="ev">${ru.map((r) => `
-        <div class="ev-item rumor">
-          <div class="ev-top">
-            <span class="conf-${esc(r.confidence || 'C')}">可信度 ${esc(r.confidence || 'C')}</span>
-            <span class="unconfirmed">未证实</span>
-            <span style="margin-left:auto;color:#5f6b7d">${esc(r.source || '')}</span>
-          </div>
+        <div class="ev-item rumor"><div class="ev-top">
+          <span class="conf-${esc(r.confidence || 'C')}">可信度 ${esc(r.confidence || 'C')}</span>
+          <span class="unconfirmed">未证实</span><span style="margin-left:auto;color:#5f6b7d">${esc(r.source || '')}</span></div>
           <div class="ev-title">${esc(r.claim)}</div>
           ${r.if_true ? `<div class="ev-detail">若成立:${esc(r.if_true)}</div>` : ''}
-          ${r.verify ? `<div class="ev-detail">验证方式:${esc(r.verify)}</div>` : ''}
-        </div>`).join('')}</div>` : empty('暂无未证实推测。此栏只放"尚未被官方证实"的信息,并注明验证路径。');
+          ${r.verify ? `<div class="ev-detail">验证:${esc(r.verify)}</div>` : ''}${link(r.url)}</div>`).join('')}</div>`
+        : empty('暂无未证实推测。');
     }
-
     if (olTab === 'scenarios') {
       html += `<div class="scn">${(o.scenarios || []).map((s) => `
-        <div class="scn-card">
-          <div class="scn-head"><span class="scn-name">${esc(s.name)}</span><span class="scn-prob">${Math.round(s.prob)}%</span></div>
+        <div class="scn-card"><div class="scn-head"><span class="scn-name">${esc(s.name)}</span>
+          <span class="scn-prob">${Math.round(s.prob)}%</span></div>
           <div class="scn-bar"><i style="width:${Math.max(2, s.prob)}%"></i></div>
           <div class="scn-row"><b>触发</b><span>${esc(s.trigger || '')}</span></div>
           <div class="scn-row"><b>目标</b><span>${esc(s.target || '')}</span></div>
-          <div class="scn-row"><b>应对</b><span>${esc(s.action || '')}</span></div>
-        </div>`).join('')}</div>`;
+          <div class="scn-row"><b>应对</b><span>${esc(s.action || '')}</span></div></div>`).join('')}</div>`;
     }
-
     if (olTab === 'themes') {
-      html += (o.themes || []).length ? (o.themes).map((t2) => `
-        <div class="theme">
-          <div class="theme-name">${esc(t2.name)}</div>
-          <div class="theme-desc"><span class="arrow ${t2.dir || 'flat'}">${t2.dir === 'up' ? '↑' : t2.dir === 'down' ? '↓' : '→'}</span> ${esc(t2.desc || '')}
-          ${t2.updated ? `<span style="color:#5f6b7d"> · ${esc(t2.updated)}</span>` : ''}</div>
-        </div>`).join('') : empty('暂无主题跟踪。');
+      const th = o.themes || [];
+      html += th.length ? th.map((x) => `
+        <div class="theme"><div class="theme-name">${esc(x.name)}</div>
+          <div class="theme-desc"><span class="arrow ${x.dir || 'flat'}">${x.dir === 'up' ? '↑' : x.dir === 'down' ? '↓' : '→'}</span>
+            ${esc(x.desc || '')}${x.updated ? `<span style="color:#5f6b7d"> · ${esc(x.updated)}</span>` : ''}</div></div>`).join('')
+        : empty('暂无主题跟踪。');
     }
-
     $('#ol-body').innerHTML = html;
   }
 
-  /* ------------------------------------------------ ⑧ 复盘 */
-  function renderReview(d) {
-    const r = d.review || {};
-    $('#review-method').textContent = r.method || '';
-    const yr = (r.yesterday && r.yesterday.next_pct !== null) ? r.yesterday : null;
+  /* ---------------------------------------------------- 复盘 */
+  function renderReview() {
+    const r = DATA.review[rvTab];
+    const isW = rvTab === 'weekly';
     $('#review-stats').innerHTML = `
-      <div class="rs"><div class="rs-v">${r.winrate20 == null ? '—' : r.winrate20 + '%'}</div><div class="rs-k">近 20 日胜率</div></div>
-      <div class="rs"><div class="rs-v">${r.winrate == null ? '—' : r.winrate + '%'}</div><div class="rs-k">全部 ${r.n} 次命中 ${r.hits}</div></div>
-      <div class="rs"><div class="rs-v">${r.sign_acc == null ? '—' : r.sign_acc + '%'}</div><div class="rs-k">方向符号准确率</div></div>`;
+      <div class="rs"><div class="rs-v">${r.winrate == null ? '—' : r.winrate + '%'}</div>
+        <div class="rs-k">${isW ? '4 周方向胜率' : '3 个月方向胜率'}</div></div>
+      <div class="rs"><div class="rs-v">${r.hits}/${r.n}</div><div class="rs-k">命中 / 样本</div></div>
+      <div class="rs"><div class="rs-v">${isW
+        ? (r.avg_bear == null ? '—' : sign(r.avg_bear, 1, '%')) + ' / ' + (r.avg_bull == null ? '—' : sign(r.avg_bull, 1, '%'))
+        : (r.winrate12 == null ? '—' : r.winrate12 + '%')}</div>
+        <div class="rs-k">${isW ? '看空时 / 看多时的平均 4 周涨跌' : '近 12 期胜率'}</div></div>`;
     $('#rv-body').innerHTML = (r.rows || []).slice().reverse().map((x) => `
-      <tr>
-        <td>${esc(x.date.slice(5))}</td>
+      <tr><td>${esc(isW ? x.date.slice(5) : x.date.slice(0, 7))}</td>
         <td style="color:${x.key.startsWith('bear') ? '#5fe0b0' : x.key.startsWith('bull') ? '#ff8a99' : '#8b96a8'}">${esc(x.call)}</td>
         <td>${x.score > 0 ? '+' : ''}${x.score}</td>
-        <td class="${cls(x.next_pct)}">${x.next_pct == null ? '待定' : sign(x.next_pct, 2, '%')}</td>
-        <td>${x.hit == null ? '—' : x.hit ? '<span class="ok">✓ 命中</span>' : '<span class="no">✗ 偏离</span>'}</td>
-      </tr>`).join('');
-    if (yr) {
-      $('#review-stats').insertAdjacentHTML('afterbegin', '');
-    }
+        <td class="${cls(x.fwd)}">${x.fwd == null ? '待定' : sign(x.fwd, 1, '%')}</td>
+        <td>${x.hit == null ? '—' : x.hit ? '<span class="ok">✓ 命中</span>' : '<span class="no">✗ 偏离</span>'}</td></tr>`).join('');
+    $('#review-method').textContent = r.method || '';
   }
 
-  /* ------------------------------------------------ 交互 */
-  function bind() {
-    $$('#tf-tabs .tab').forEach((b) => b.addEventListener('click', () => {
-      $$('#tf-tabs .tab').forEach((x) => x.classList.remove('on'));
-      b.classList.add('on');
-      tf = b.dataset.tf;
-      renderChart(DATA);
-    }));
-    $$('#zoom-btns button').forEach((b) => b.addEventListener('click', () => {
-      $$('#zoom-btns button').forEach((x) => x.classList.remove('on'));
-      b.classList.add('on');
-      zoomMonths = Number(b.dataset.m);
-      applyZoom(zoomMonths);
-    }));
-    $$('#ol-tabs .tab').forEach((b) => b.addEventListener('click', () => {
-      $$('#ol-tabs .tab').forEach((x) => x.classList.remove('on'));
-      b.classList.add('on');
-      olTab = b.dataset.ol;
-      renderOutlook(DATA);
-    }));
-  }
+  /* ---------------------------------------------------- 交互 */
+  $$('#tf-tabs .tab').forEach((b) => b.addEventListener('click', () => {
+    $$('#tf-tabs .tab').forEach((x) => x.classList.remove('on'));
+    b.classList.add('on');
+    tf = b.dataset.tf;
+    zoomMonths = tf === 'monthly' ? 0 : tf === 'weekly' ? 36 : 12;
+    $$('#zoom-btns button').forEach((x) => x.classList.toggle('on', Number(x.dataset.m) === zoomMonths));
+    renderChart(DATA);
+  }));
+  $$('#zoom-btns button').forEach((b) => b.addEventListener('click', () => {
+    $$('#zoom-btns button').forEach((x) => x.classList.remove('on'));
+    b.classList.add('on');
+    zoomMonths = Number(b.dataset.m);
+    applyZoom(zoomMonths);
+  }));
+  $$('#sc-tabs .tab').forEach((b) => b.addEventListener('click', () => {
+    $$('#sc-tabs .tab').forEach((x) => x.classList.remove('on'));
+    b.classList.add('on');
+    scTab = b.dataset.sc;
+    renderScores();
+  }));
+  $$('#rv-tabs .tab').forEach((b) => b.addEventListener('click', () => {
+    $$('#rv-tabs .tab').forEach((x) => x.classList.remove('on'));
+    b.classList.add('on');
+    rvTab = b.dataset.rv;
+    renderReview();
+  }));
+  $$('#ol-tabs .tab').forEach((b) => b.addEventListener('click', () => {
+    $$('#ol-tabs .tab').forEach((x) => x.classList.remove('on'));
+    b.classList.add('on');
+    olTab = b.dataset.ol;
+    renderOutlook(DATA);
+  }));
 
-  bind();
   boot();
 })();

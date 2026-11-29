@@ -1,4 +1,4 @@
-name: 黄金日报·每日生成
+name: 黄金周报·每日更新(周一推送)
 
 on:
   schedule:
@@ -42,7 +42,7 @@ jobs:
           if git diff --quiet --cached; then
             echo "无数据变化"
           else
-            git commit -m "chore(data): $(date -u +%Y-%m-%d) 黄金日报"
+            git commit -m "chore(data): $(date -u +%Y-%m-%d) 黄金周报"
             git pull --rebase --autostash || true
             git push
           fi
@@ -79,7 +79,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: 推送到手机(Bark)
+      - name: 推送到手机(Bark,仅周一)
         run: python3 scripts/push_bark.py
         env:
           BARK_KEY: ${{ secrets.BARK_KEY }}
+          PUSH_WEEKLY_ONLY: "1"
+          PUSH_FORCE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
