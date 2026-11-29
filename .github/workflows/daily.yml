@@ -31,6 +31,9 @@ jobs:
       - name: 抓取行情与宏观数据
         run: python3 scripts/fetch_data.py
 
+      - name: 抓取 CFTC 持仓(周度,自动)
+        run: python3 scripts/fetch_flows.py
+
       - name: 计算指标与研判
         run: python3 scripts/analyze.py
 

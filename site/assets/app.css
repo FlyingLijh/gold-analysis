@@ -20,6 +20,8 @@
 }
 
 *{box-sizing:border-box}
+.up{color:var(--up)}
+.down{color:var(--down)}
 html{-webkit-text-size-adjust:100%}
 body{
   margin:0;overflow-x:clip;background:var(--bg);color:var(--txt);
@@ -55,7 +57,7 @@ body{
 .wrap{max-width:1080px;margin:0 auto;padding:14px 14px 40px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr);align-items:start}
 @media(min-width:900px){
   .wrap{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;padding:18px 18px 50px}
-  #sec-hero,#sec-verdict,#sec-chart,#sec-levels,#sec-change,#sec-year,#sec-outlook,#sec-review{grid-column:1/-1}
+  #sec-hero,#sec-verdict,#sec-chart,#sec-levels,#sec-change,#sec-year,#sec-flows,#sec-cycles,#sec-outlook,#sec-review{grid-column:1/-1}
   .changes{grid-template-columns:1fr 1fr;column-gap:26px}
 }
 
@@ -370,3 +372,42 @@ tr.s td.px{color:#5fe0b0}
 .year-pivot{margin-top:10px;font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:10px}
 .year-pivot b{color:var(--txt);font-variant-numeric:tabular-nums}
 .year-pivot .y-r{color:#ff8a99}.year-pivot .y-s{color:#5fe0b0}
+
+/* 参与方资金 */
+.ptable{display:grid;gap:6px}
+.prow{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1.5fr) minmax(0,1fr);gap:8px;
+  align-items:center;border-bottom:1px solid var(--line-soft);padding:7px 0;font-size:12px}
+.prow:last-child{border-bottom:0}
+.pwho{color:var(--txt);font-weight:600;font-size:12.5px}
+.pwho small{display:block;color:var(--dim);font-weight:400;font-size:10px;margin-top:1px}
+.pamt{font-variant-numeric:tabular-nums;font-weight:600;font-size:13px}
+.pmeta{color:var(--dim);font-size:10.5px;text-align:right;line-height:1.4}
+.pdet{grid-column:1/-1;color:var(--muted);font-size:11px;line-height:1.5;margin-top:-2px}
+.pauto{font-size:9px;border-radius:4px;padding:0 4px;border:1px solid;margin-left:4px;vertical-align:1px}
+.pauto.a{color:#5fe0b0;border-color:rgba(14,203,129,.4)}
+.pauto.m{color:var(--dim);border-color:var(--line)}
+@media(max-width:560px){
+  .prow{grid-template-columns:minmax(0,1fr) auto}
+  .pamt{text-align:right}
+  .pdet{grid-row:2}
+  .pmeta{grid-column:1/-1;grid-row:3;text-align:left}
+}
+/* 本轮复盘 */
+.cy-stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:10px}
+@media(min-width:640px){.cy-stats{grid-template-columns:repeat(4,1fr)}}
+.cy-s{background:rgba(255,255,255,.025);border:1px solid var(--line-soft);border-radius:11px;padding:8px 10px}
+.cy-s .k{font-size:10.5px;color:var(--dim)}
+.cy-s .v{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px}
+.attr{display:grid;gap:6px;margin:10px 0}
+.attr-row{display:grid;grid-template-columns:74px minmax(0,1fr) 58px;gap:8px;align-items:center;font-size:11.5px}
+.attr-k{color:var(--muted);white-space:nowrap}
+.attr-track{height:10px;background:#161d29;border-radius:3px;position:relative;overflow:hidden}
+.attr-track i{position:absolute;top:0;bottom:0;border-radius:3px}
+.attr-track i.pos{background:linear-gradient(90deg,rgba(246,70,93,.55),#f6465d)}
+.attr-track i.neg{background:linear-gradient(90deg,#0ecb81,rgba(14,203,129,.55))}
+.attr-v{text-align:right;font-variant-numeric:tabular-nums;font-size:11.5px}
+.cy-concl{font-size:12.5px;line-height:1.65;color:var(--muted);background:rgba(226,180,92,.06);
+  border-left:2px solid rgba(226,180,92,.5);border-radius:0 8px 8px 0;padding:9px 11px;margin-top:10px}
+.cy-drv{margin-top:10px;display:grid;gap:5px}
+.cy-drv .d{font-size:11.5px;color:var(--muted);display:flex;gap:8px}
+.cy-drv .d span:first-child{color:var(--dim);flex:0 0 auto;font-variant-numeric:tabular-nums}

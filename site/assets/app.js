@@ -21,7 +21,7 @@
   const PER_MONTH = { weekly: 4.33, monthly: 1, daily: 21 };
 
   let DATA = null, chart = null, radarChart = null;
-  let tf = 'weekly', zoomMonths = 36, scTab = 'weekly', rvTab = 'weekly', olTab = 'calendar';
+  let tf = 'weekly', zoomMonths = 36, scTab = 'weekly', rvTab = 'weekly', olTab = 'calendar', cyTab = 'm';
 
   /* ---------------------------------------------------- 加载 */
   async function boot() {
@@ -60,6 +60,8 @@
     renderLevels(d);
     renderScores();
     renderMacro(d);
+    renderParticipants(d);
+    renderCycles();
     renderOutlook(d);
     renderReview();
     $('#disclaimer').textContent = d.disclaimer || '';
@@ -428,17 +430,53 @@
           <span style="color:#5f6b7d">${esc(m.span)}</span></div>
         <div class="mc-read">${esc(m.read)}</div></div>`).join('');
 
-    const f = (d.outlook && d.outlook.flows) || {};
-    const rows = [
-      ['SPDR 黄金 ETF 持仓', f.gld_tonnes, f.gld_note, '日度'],
-      ['CFTC 管理基金净多', f.cot, '', '周度'],
-      ['央行购金', f.cb_buying, '', '季度/月度']
-    ].filter((x) => x[1]);
-    $('#flows').innerHTML = rows.length ? rows.map(([k, v, note, freq]) => `
-      <div class="fl"><div class="fl-k">${esc(k)}<span>${esc(freq)}</span></div>
-        <div class="fl-v">${esc(v)}${note ? ' — ' + esc(note) : ''}</div></div>`).join('')
-      + '<p class="note">资金面为人工/周度维护(见 content/outlook.json),非实时。</p>'
-      : '';
+  }
+
+  /* ---------------------------------------------------- 参与方资金 */
+  function renderParticipants(d) {
+    const rows = d.participants || [];
+    $('#participants').innerHTML = rows.map((p) => {
+      const dirCls = p.dir === 'buy' ? 'up' : p.dir === 'sell' ? 'down' : '';
+      return `<div class="prow">
+        <div class="pwho">${esc(p.who)}<small>${esc(p.metric || '')}</small></div>
+        <div class="pamt ${dirCls}">${esc(p.amount)}<span class="pauto ${p.auto ? 'a' : 'm'}">${p.auto ? '自动' : '人工'}</span></div>
+        <div class="pmeta">${esc(p.freq || '')}${p.lag ? ' · 滞后 ' + esc(p.lag) : ''}<br>${esc(p.period || '')}</div>
+        ${p.detail ? `<div class="pdet">${esc(p.detail)}</div>` : ''}
+      </div>`;
+    }).join('') || '<p class="note">暂无资金流数据。</p>';
+    $('#flow-note').textContent = '口径不同(吨 / 手)不可直接相加;CFTC 每周五发布、数据截至周二;央行与 ETF 数据滞后 1 周至 2 个月。';
+  }
+
+  /* ---------------------------------------------------- 本轮复盘 */
+  function renderCycles() {
+    const c = (DATA.cycles || {})[cyTab];
+    if (!c) { $('#cycle-body').innerHTML = '<p class="note">样本不足,暂无法归因。</p>'; return; }
+    const absMax = Math.max(1, ...c.contrib.map((x) => Math.abs(x.value)), Math.abs(c.residual));
+    const bar = (name, val, unit) => {
+      const w = Math.min(50, Math.abs(val) / absMax * 50);
+      const style = val >= 0 ? `left:50%;width:${w}%` : `left:${50 - w}%;width:${w}%`;
+      return `<div class="attr-row"><span class="attr-k">${name}</span>
+        <span class="attr-track"><i class="${val >= 0 ? 'pos' : 'neg'}" style="${style}"></i></span>
+        <span class="attr-v ${cls(val)}">${val > 0 ? '+' : ''}${val.toFixed(1)}${unit || 'pp'}</span></div>`;
+    };
+    const dxy = c.delta.d_dxy, real = c.delta.d_real;
+    const html = `
+      <div class="cy-stats">
+        <div class="cy-s"><div class="k">期间涨跌</div><div class="v ${cls(c.ret)}">${sign(c.ret, 1, '%')}</div></div>
+        <div class="cy-s"><div class="k">价格区间</div><div class="v">${num(c.lo)}–${num(c.hi)}</div></div>
+        <div class="cy-s"><div class="k">期间最大回撤</div><div class="v down">${sign(c.mdd, 1, '%')}</div></div>
+        <div class="cy-s"><div class="k">模型解释力</div><div class="v">${DATA.attribution.r2}%</div></div>
+      </div>
+      <div class="attr">
+        ${c.contrib.map((x) => bar(x.name + (x.key === 'd_real' ? ` ${real > 0 ? '+' : ''}${real.toFixed(2)}pp` : ` ${dxy > 0 ? '+' : ''}${dxy.toFixed(1)}%`), x.value)).join('')}
+        ${bar('模型合计', c.explained)}
+        ${bar('资金/事件', c.residual)}
+      </div>
+      <p class="note">${esc(DATA.attribution.note)} 期间管理基金净多 ${c.flow_t > 0 ? '+' : ''}${c.flow_t} 吨。</p>
+      <div class="cy-drv">${(c.drivers || []).map((x) => `<div class="d"><span>${esc(String(x.date).slice(5))}</span>
+        <span class="${x.impact === 'bull' ? 'bias-bull' : x.impact === 'bear' ? 'bias-bear' : ''}">${esc(x.title)}</span></div>`).join('')}</div>
+      <div class="cy-concl">${esc(c.conclusion)}</div>`;
+    $('#cycle-body').innerHTML = html;
   }
 
   /* ---------------------------------------------------- 前瞻 */
@@ -567,6 +605,12 @@
     b.classList.add('on');
     rvTab = b.dataset.rv;
     renderReview();
+  }));
+  $$('#cy-tabs .tab').forEach((b) => b.addEventListener('click', () => {
+    $$('#cy-tabs .tab').forEach((x) => x.classList.remove('on'));
+    b.classList.add('on');
+    cyTab = b.dataset.cy;
+    renderCycles();
   }));
   $$('#ol-tabs .tab').forEach((b) => b.addEventListener('click', () => {
     $$('#ol-tabs .tab').forEach((x) => x.classList.remove('on'));

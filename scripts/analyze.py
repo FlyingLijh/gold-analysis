@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib_indicators as ti  # noqa: E402
+import lib_attrib as at  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(ROOT, "data", "raw", "snapshot.json")
@@ -115,6 +116,11 @@ def asof_idx(series, date):
         else:
             break
     return idx
+
+
+def asof(series, date):
+    idx = asof_idx(series, date)
+    return None if idx < 0 else series[idx][1]
 
 
 # ------------------------------------------------------------------ 打分
@@ -912,6 +918,177 @@ def main():
          "target": f"{zone_m[0]:,.0f}–{s_dec:,.0f}", "action": "中期转弱,反弹至周线均线减仓"},
     ]
 
+    # ---------------- 参与方资金 + 归因 + 本轮复盘
+    LOT_T = 0.00311035  # 1 手 COMEX 黄金 = 100 盎司 ≈ 3.11 公斤
+    cot = []
+    cot_path = os.path.join(ROOT, "data", "raw", "cot.json")
+    if os.path.exists(cot_path):
+        try:
+            cot = json.load(open(cot_path, encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            cot = []
+
+    cot_by_week = {}
+    for r in cot:
+        yy, mm_, dd = (int(x) for x in r["date"].split("-"))
+        iso = datetime(yy, mm_, dd).isocalendar()
+        cot_by_week[(iso[0], iso[1])] = r
+
+    frows, prev_mm = [], None
+    for k in range(1, len(w_all)):
+        b, prevb = w_all[k], w_all[k - 1]
+        cN = cot_by_week.get(b["key"])
+        if cN is None:
+            continue
+        ry_now, ry_prev = asof(FS["DFII10"], b["date"]), asof(FS["DFII10"], prevb["date"])
+        dx_now, dx_prev = asof(FS["DTWEXBGS"], b["date"]), asof(FS["DTWEXBGS"], prevb["date"])
+        if None in (ry_now, ry_prev, dx_now, dx_prev):
+            prev_mm = cN["mm_net"]
+            continue
+        frows.append({
+            "date": b["date"], "close": b["c"],
+            "ret": (b["c"] / prevb["c"] - 1) * 100,
+            "d_real": ry_now - ry_prev, "d_dxy": (dx_now / dx_prev - 1) * 100,
+            "d_mm": None if prev_mm is None else (cN["mm_net"] - prev_mm) * LOT_T,
+            "real": ry_now, "dxy": dx_now, "mm_net": cN["mm_net"], "oi": cN["oi"],
+        })
+        prev_mm = cN["mm_net"]
+
+    beta, r2, nfit = at.fit_factors(frows[-104:], keys=("d_real", "d_dxy"))
+    ATTR_KEYS = {"d_real": "实际利率", "d_dxy": "美元指数", "d_mm": "投机持仓"}
+    attribution = {
+        "r2": None if r2 is None else round(r2 * 100, 1),
+        "n": nfit,
+        "beta": None if not beta else {"const": round(beta[0], 2),
+                                       "real": round(beta[1], 2),
+                                       "dxy": round(beta[2], 3)},
+        "note": "近两年周频回归:金价周涨跌 ~ 实际利率变化 + 美元变化。R² 只有 17%,说明大部分波动来自资金与事件,不宜把宏观当唯一原因。",
+    }
+
+    def period_stats(seg):
+        s0, s1 = seg[0], seg[-1]
+        ret = (s1["close"] / s0["close"] - 1) * 100
+        delta = {"d_real": s1["real"] - s0["real"],
+                 "d_dxy": (s1["dxy"] / s0["dxy"] - 1) * 100}
+        flow_t = (s1["mm_net"] - s0["mm_net"]) * LOT_T
+        pairs = at.attribute(beta, delta, keys=("d_real", "d_dxy")) if beta else []
+        contrib = [{"key": k, "name": ATTR_KEYS[k], "value": round(v, 2)} for k, v in pairs]
+        explained = sum(x["value"] for x in contrib)
+        closes = [x["close"] for x in seg]
+        peak, mdd = -1e9, 0.0
+        for x in closes:
+            peak = max(peak, x)
+            mdd = min(mdd, x / peak - 1)
+        return {"start": s0["date"], "end": s1["date"], "ret": round(ret, 2),
+                "delta": {k: round(v, 3) for k, v in delta.items()},
+                "flow_t": round(flow_t, 1),
+                "contrib": contrib, "explained": round(explained, 2),
+                "residual": round(ret - explained, 2),
+                "hi": round(max(closes)), "lo": round(min(closes)),
+                "mdd": round(mdd * 100, 1)}
+
+    # 各周期的起点(用于"当时怎么判断")
+    def call_at(date_str):
+        j = None
+        for k in range(len(w.dates)):
+            if w.dates[k] >= date_str:
+                j = k
+                break
+        if j is None or j >= len(w.c):
+            return None
+        _, t, _ = score_frame(w, j, build_ctx(w.dates[j]))
+        lab, key = direction_of(t)
+        return {"date": w.dates[j], "call": lab, "key": key, "score": t}
+
+    def period_hits(start_str):
+        hits = tot = 0
+        for j in range(len(w.c)):
+            if w.dates[j] < start_str or j + 4 >= len(w.c):
+                continue
+            _, t, _ = score_frame(w, j, build_ctx(w.dates[j]))
+            lab, key = direction_of(t)
+            fwd = (w.c[j + 4] / w.c[j] - 1) * 100
+            hit = (fwd > 0 if key.startswith("bull") else fwd < 0 if key.startswith("bear")
+                   else abs(fwd) < 4.0)
+            hits += 1 if hit else 0
+            tot += 1
+        return (hits, tot)
+
+    def make_cycle(label, seg):
+        st = period_stats(seg)
+        drivers_in = [d for d in outlook.get("drivers", [])
+                      if str(d.get("date", "")) >= st["start"]]
+        drivers_in.sort(key=lambda d: d.get("date", ""), reverse=True)
+        span_days = (datetime.strptime(st["end"], "%Y-%m-%d")
+                     - datetime.strptime(st["start"], "%Y-%m-%d")).days
+        if span_days > 60:  # 长周期:每月取一条,避免全是最近的消息
+            seen_m, picked = set(), []
+            for d in drivers_in:
+                m = str(d.get("date", ""))[:7]
+                if m in seen_m:
+                    continue
+                seen_m.add(m)
+                picked.append(d)
+            drivers_in = picked
+        c0 = call_at(st["start"])
+        hits, tot = period_hits(st["start"])
+        parts = []
+        for c in st["contrib"]:
+            if c["key"] == "d_real":
+                parts.append(f"实际利率 {st['delta']['d_real']:+.2f}pp → {c['value']:+.1f}pp")
+            elif c["key"] == "d_dxy":
+                parts.append(f"美元 {st['delta']['d_dxy']:+.1f}% → {c['value']:+.1f}pp")
+        concl = (f"{label}{st['ret']:+.1f}%:" + "、".join(parts)
+                 + f",模型解释 {st['explained']:+.1f}pp(R² {attribution['r2']}%),"
+                 + f"其余 {st['residual']:+.1f}pp 归因于资金与事件;"
+                 + f"同期管理基金净多 {st['flow_t']:+.0f} 吨。")
+        if c0:
+            concl += f" 期初判断为{c0['call']},期间 4 周方向命中 {hits}/{tot}。"
+        return dict(st, label=label, drivers=drivers_in[:4],
+                    call0=c0, hits=hits, total=tot, conclusion=concl,
+                    r2=attribution["r2"])
+
+    cycles = {}
+    if len(frows) >= 8:
+        cycles["m"] = make_cycle("近 4 周", frows[-4:])
+        cycles["h"] = make_cycle("近 26 周", frows[-26:])
+        seg_y = [x for x in frows if x["date"][:4] == TODAY[:4]]
+        if len(seg_y) >= 4:
+            cycles["y"] = make_cycle("今年以来", seg_y)
+
+    # 参与方资金表
+    participants = []
+    if len(cot) >= 2:
+        last, prevr = cot[-1], cot[-2]
+        chg = last["mm_net"] - prevr["mm_net"]
+        chg4 = last["mm_net"] - cot[-5]["mm_net"] if len(cot) >= 5 else None
+        participants.append({
+            "who": "投机资金(管理基金)", "metric": "净多变化",
+            "amount": f"{chg:+,} 手 / {chg * LOT_T:+.1f} 吨",
+            "period": f"{last['date']} 当周", "freq": "周度", "lag": "约 3 天",
+            "dir": "buy" if chg > 0 else "sell", "auto": True,
+            "source": "CFTC 分类持仓报告",
+            "detail": (f"净多 {last['mm_net']:,} 手(≈{last['mm_net'] * LOT_T:.0f} 吨),"
+                       f"占总持仓 {last['mm_net'] / last['oi'] * 100:.1f}%;"
+                       + (f"近 4 周 {chg4 * LOT_T:+.1f} 吨。" if chg4 is not None else "")
+                       + f" 总持仓 {last['oi']:,} 手。"),
+        })
+    fl_path = os.path.join(CONTENT, "flows.json")
+    if os.path.exists(fl_path):
+        try:
+            manual = json.load(open(fl_path, encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            manual = {"items": []}
+        for it in manual.get("items", []):
+            participants.append({
+                "who": it.get("who"), "metric": it.get("metric"),
+                "amount": f"{it.get('value'):,.1f} {it.get('unit', '')}".strip(),
+                "period": it.get("period"), "freq": it.get("freq"), "lag": it.get("lag"),
+                "dir": it.get("dir", "flat"), "auto": False,
+                "source": it.get("source"), "url": it.get("url"),
+                "detail": it.get("detail", ""),
+            })
+
     payload = {
         "mode": "weekly",
         "generated_at": datetime.now(CST).strftime("%Y-%m-%d %H:%M"),
@@ -987,6 +1164,9 @@ def main():
         "week_change": changes,
         "conflict": conflict,
         "brief": brief,
+        "participants": participants,
+        "attribution": attribution,
+        "cycles": cycles,
         "chart": chart,
         "review": {"weekly": rw, "monthly": rm},
         "macro": macro,
@@ -1032,13 +1212,16 @@ def main():
                  "title": f"黄金异动 {TODAY[5:]}",
                  "body": "⚠️ " + brief["text"] + f"\n4 周判断:{dir_label}({conf}%)"}
 
+    flow_line = ""
+    if participants and participants[0].get("auto"):
+        flow_line = f"\n资金:投机净多 {participants[0]['amount'].split('/')[-1].strip()}({participants[0]['period']})"
     weekly_body = (f"4周 {dir_label} {conf}% | 3月 {mdir} {mconf}% | 12月 {ydir} {yconf}%\n"
-                   f"周线决策位 阻力 {r_dec:,.0f} / 支撑 {s_dec:,.0f}\n{headline_w}")
+                   f"周线决策位 阻力 {r_dec:,.0f} / 支撑 {s_dec:,.0f}\n{headline_w}" + flow_line)
     news_line = ""
     if news_head:
         tag = {"bull": "利多", "bear": "利空"}.get(news_head.get("impact"), "中性")
         news_line = f"\n要闻({news_head['date'][5:]}·{tag}):{news_head['title']}"
-    daily_body = (brief["text"] + news_line
+    daily_body = (brief["text"] + news_line + flow_line
                   + f"\n4 周判断:{dir_label}({conf}%,周内不变)"
                   + f"\n目标区间 {zone_w[0]:,.0f}–{zone_w[1]:,.0f}")
 

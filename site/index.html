@@ -177,7 +177,29 @@
       <span class="hint" id="macro-asof"></span>
     </div>
     <div class="macro-grid" id="macro-grid"></div>
-    <div class="flows" id="flows"></div>
+  </section>
+
+  <!-- 参与方资金 -->
+  <section class="card" id="sec-flows">
+    <div class="card-head">
+      <h2>参与方资金</h2>
+      <span class="hint">谁在买、谁在卖,以及数据的滞后</span>
+    </div>
+    <div class="ptable" id="participants"></div>
+    <p class="note" id="flow-note"></p>
+  </section>
+
+  <!-- 本轮复盘 -->
+  <section class="card" id="sec-cycles">
+    <div class="card-head">
+      <h2>本轮复盘</h2>
+      <div class="tabs" id="cy-tabs">
+        <button class="tab on" data-cy="m">近 1 月</button>
+        <button class="tab" data-cy="h">近半年</button>
+        <button class="tab" data-cy="y">今年以来</button>
+      </div>
+    </div>
+    <div id="cycle-body"></div>
   </section>
 
   <!-- 前瞻 -->
