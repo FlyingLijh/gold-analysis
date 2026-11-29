@@ -2,9 +2,11 @@
 
   --weekly   周一完整报告(4周/3月/12月 + 决策位 + 一句话)
   --daily    每日简报(昨日涨跌 + 是否触及关键位 + 今日事件)
+  --monthly  每月 1 号:上个月的复盘(涨跌 / 归因 / 资金 / 命中)
   --alert    周中异动(触及/突破决策位、目标区间、重大数据日)
   --fail     生成失败告警
-  默认 auto:周一推完整报告,其余日子推简报;异动提醒按"消息指纹"去重后另推一条。
+  默认 auto:周一推完整报告、每月 1 号推月报、其余日子推简报;
+  异动提醒按"消息指纹"去重后另推一条。
 
 环境变量:
   BARK_KEY      必填(Bark App 里的设备 key)
@@ -69,9 +71,6 @@ def main():
                  level="timeSensitive", sound="alarm")
         return 0
 
-    if not key:
-        print("BARK_KEY 未设置,跳过推送(本地调试正常)。", file=sys.stderr)
-        return 0
     if not os.path.exists(PUSH):
         print("缺少 data/push.json,请先运行 analyze.py", file=sys.stderr)
         return 1
@@ -80,28 +79,53 @@ def main():
     site = (os.environ.get("SITE_URL") or p.get("url") or "").strip()
     site = site if (not site or site.endswith("/")) else site + "/"
 
-    now = datetime.now(CST)
+    ov = os.environ.get("PUSH_TODAY")
+    now = (datetime.strptime(ov, "%Y-%m-%d").replace(tzinfo=CST) if ov else datetime.now(CST))
     is_monday = now.weekday() == 0
+    is_first = now.day == 1
     force = os.environ.get("PUSH_FORCE") == "1"  # 仅保留给手工测试
 
     if "--weekly" in args:
-        mode = "weekly"
+        modes = ["weekly"]
     elif "--daily" in args:
-        mode = "daily"
+        modes = ["daily"]
+    elif "--monthly" in args:
+        modes = ["monthly"]
     elif "--alert" in args:
-        mode = "alert"
+        modes = []
     elif "--both" in args:
-        mode = "both"
+        modes = ["weekly", "daily"]
     else:
-        mode = "weekly" if is_monday else "daily"
+        modes = []
+        if is_monday:
+            modes.append("weekly")
+        if is_first:
+            modes.append("monthly")
+        if not modes:
+            modes.append("daily")
+    print("推送模式:", ",".join(modes) or "仅异动")
+    debug = os.environ.get("PUSH_DEBUG") == "1"
+    if not key or debug:
+        for mo in modes:
+            msg = p.get(mo) or {}
+            print(f"--- [{mo}] {msg.get('title', '')}\n{msg.get('body', '(空)')}")
+        if not key:
+            print("BARK_KEY 未设置,只预览不发送。", file=sys.stderr)
+        return 0
 
     ok = True
-    if mode in ("weekly", "both"):
+    if "weekly" in modes:
         w = p.get("weekly") or {}
         ok &= send(server, key, w.get("title", "黄金周报"), w.get("body", ""), site)
-    if mode in ("daily", "both"):
+    if "daily" in modes:
         d = p.get("daily") or {}
         ok &= send(server, key, d.get("title", "黄金简报"), d.get("body", ""), site)
+    if "monthly" in modes:
+        m = p.get("monthly")
+        if m:
+            ok &= send(server, key, m.get("title", "黄金月报"), m.get("body", ""), site)
+        else:
+            print("当月无可用月报复盘,跳过。")
 
     # 异动提醒:指纹变化才发;周一报告已覆盖,不重复打扰
     alert = p.get("alert")
@@ -110,7 +134,7 @@ def main():
         if st.get("last_alert_key"):
             st["last_alert_key"] = ""
             save_state(st)
-    if alert and mode != "weekly":
+    if alert and "weekly" not in modes:
         st = load_state()
         if st.get("last_alert_key") != alert.get("key"):
             send(server, key, alert.get("title", "黄金异动"), alert.get("body", ""),

@@ -1241,6 +1241,23 @@ def main():
     arch.sort(key=lambda a: a["date"], reverse=True)
     json.dump(arch, open(idx_path, "w", encoding="utf-8"), ensure_ascii=False, indent=0)
 
+    # 每月 1 号推送:上个月完整复盘
+    prev_ym = (datetime.strptime(TODAY, "%Y-%m-%d").replace(day=1)
+               - timedelta(days=1)).strftime("%Y-%m")
+    prev_review = next((m for m in monthly if m.get("ym") == prev_ym), None)
+    monthly_msg = None
+    if prev_review:
+        m = prev_review
+        attr = "、".join(f"{c['name']} {c['value']:+.1f}pp" for c in m["contrib"])
+        call_txt = (f"月初判断{m['call0']['call']},周度命中 {m['hits']}/{m['total']}"
+                    if m.get("call0") and m.get("total") else "月初判断见页面")
+        monthly_msg = {
+            "title": f"黄金月报 {m['ym']}",
+            "body": (f"{m['label']} {m['ret']:+.1f}% | 区间 {m['lo']:,.0f}–{m['hi']:,.0f} | 月内回撤 {m['mdd']:.1f}%\n"
+                     f"归因:{attr},模型合计 {m['explained']:+.1f}pp,其余 {m['residual']:+.1f}pp 为资金/事件\n"
+                     f"管理基金净多 {m['flow_t']:+.0f} 吨;{call_txt}"),
+        }
+
     alert = None
     big_ev = [e for e in ev_near if int(e.get("importance") or 0) >= 4]
     parts = []
@@ -1271,6 +1288,7 @@ def main():
         "url": os.environ.get("SITE_URL", ""),
         "weekly": {"title": f"黄金周报 {asof_date[5:]}", "body": weekly_body},
         "daily": {"title": f"黄金简报 {TODAY[5:]}", "body": daily_body},
+        "monthly": monthly_msg,
         "alert": alert,
         "alert_state": os.path.join(ROOT, "data", "push_state.json"),
     }, open(os.path.join(ROOT, "data", "push.json"), "w", encoding="utf-8"),
