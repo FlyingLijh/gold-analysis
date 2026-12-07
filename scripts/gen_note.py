@@ -213,15 +213,29 @@ def post_chat(base, key, model, system, user, timeout):
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": user}],
         "temperature": 0.3,
-        "max_tokens": 1200,
+        "max_tokens": 4096,
     }, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=body, method="POST", headers={
         "Content-Type": "application/json; charset=utf-8",
         "Authorization": "Bearer " + key,
     })
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = json.loads(r.read().decode("utf-8"))
-    return data["choices"][0]["message"]["content"]
+        status = r.status
+        raw = r.read()
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        print(f"[调试] 返回非 JSON({status}):{raw[:300]!r}", file=sys.stderr)
+        return "", {}
+    choice = (data.get("choices") or [{}])[0]
+    msg = choice.get("message") or {}
+    content = msg.get("content")
+    if isinstance(content, list):
+        content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+    meta = {"status": status, "finish": choice.get("finish_reason"),
+            "usage": data.get("usage"), "reasoning": bool(msg.get("reasoning_content")),
+            "body_preview": json.dumps(data, ensure_ascii=False)[:300]}
+    return (content or ""), meta
 
 
 def parse_note(text):
@@ -276,8 +290,14 @@ def main():
     text = ""
     for attempt in range(2):
         try:
-            text = post_chat(base, key, model, SYSTEM, prompt, timeout)
-            break
+            text, meta = post_chat(base, key, model, SYSTEM, prompt, timeout)
+            if not text:
+                print(f"[调试] 空内容 status={meta.get('status')} finish={meta.get('finish')} "
+                      f"usage={meta.get('usage')} 有 reasoning={meta.get('reasoning')}\n"
+                      f"[调试] 响应片段:{meta.get('body_preview')}", file=sys.stderr)
+                text = ""
+            else:
+                break
         except urllib.error.HTTPError as exc:
             detail = ""
             try:
