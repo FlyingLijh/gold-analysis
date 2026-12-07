@@ -7,3 +7,6 @@ data/raw/
 
 # 本地密钥(含 BARK_KEY)
 .env
+# Python 编译产物
+__pycache__/
+*.pyc

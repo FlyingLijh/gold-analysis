@@ -37,6 +37,13 @@ jobs:
       - name: 计算指标与研判
         run: python3 scripts/analyze.py
 
+      - name: 生成当日叙事(大模型,失败不影响构建)
+        run: python3 scripts/gen_note.py
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
+
       - name: 归档数据并提交
         run: |
           git config user.name "gold-bot"

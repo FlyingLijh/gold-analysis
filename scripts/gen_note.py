@@ -1,0 +1,329 @@
+"""用大模型生成当日叙事 → content/daily_note.json
+
+定位
+----
+规则引擎负责数字(价格、指标、关键位、判断档位),本脚本只负责把数字写成
+「驱动事件 / 政策与预期 / 跨资产联动 / 判断更新」四段叙事,写回
+content/daily_note.json,再重跑 analyze.py 让它进入页面。
+
+约束
+----
+1. 只允许使用【事实清单】里的条目,清单之外的数据、机构名、调查结果一律不许出现。
+2. 输出必须是严格 JSON:{"title": str, "sections": [{"k": str, "text": str}]}。
+3. 失败(无 key / 网络错 / JSON 不合法 / 内容超长)时不覆盖旧文件,退出码仍为 0,
+   页面继续显示上一份叙事或整块隐藏,不让构建失败。
+
+环境变量
+--------
+  LLM_API_KEY   必填;缺失则跳过
+  LLM_BASE_URL  OpenAI 兼容根地址,如 https://api.deepseek.com/v1
+  LLM_MODEL     模型名,如 deepseek-chat
+  LLM_TIMEOUT   单次超时秒数,默认 90
+  NOTE_DRY_RUN=1 只打印提示词与结果,不写文件、不重跑 analyze
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+
+LATEST = os.path.join(ROOT, "site", "data", "latest.json")
+NOTE = os.path.join(ROOT, "content", "daily_note.json")
+CST = timezone(timedelta(hours=8))
+
+DEFAULT_BASE = "https://api.deepseek.com"
+DEFAULT_MODEL = "deepseek-flash"
+
+
+def load_env():
+    """本地调试用 .env(已 gitignore);云端走 GitHub Secrets / Variables。"""
+    path = os.path.join(ROOT, ".env")
+    if not os.path.exists(path):
+        return
+    try:
+        for line in open(path, encoding="utf-8"):
+            line = line.strip().lstrip("\ufeff")  # 兼容带 BOM 的编辑器
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    except Exception:  # noqa: BLE001
+        pass
+
+SECTION_KEYS = ("驱动事件", "政策与预期", "跨资产联动", "判断更新")
+MAX_CHARS = 1600
+
+SYSTEM = """你是黄金市场研究助理,为一个每日更新的研究页面写当日叙事。
+
+写作规则:
+1. 只使用【事实清单】里出现的数字、日期、事件名称。清单里没有的公司、机构、调查、
+   访谈、评论、传闻,一律不许写;不要引用任何"某机构认为"。
+2. 可以写条件推演,但必须写成"若…则…"的形式,并说明这是条件判断而非事实。
+3. 清单里没有的信息,写"未确认"或不写,禁止估算与补全。
+4. 不写投资建议,不写仓位、杠杆、买卖点位建议,不预测具体点位必然到达。
+5. 数字必须与清单一致,不要换算单位,不要四舍五入改变量级。
+6. 总长度 300–520 个汉字,四段各 1 段,每段 60–130 字,不分小标题外的层级。
+
+输出要求:输出且只输出一个 JSON 对象,不要代码块围栏,不要解释文字。格式:
+{"title": "12 字以内的当日主线", "sections": [{"k": "驱动事件", "text": "…"},
+ {"k": "政策与预期", "text": "…"}, {"k": "跨资产联动", "text": "…"}, {"k": "判断更新", "text": "…"}],
+ "push": {"brief": "≤140 字的手机简报正文", "weekly": "≤240 字的周报结语"}}
+
+push.brief:一到两句,讲清"昨日发生了什么 + 对 4 周判断有什么影响",不要罗列数字。
+push.weekly:一段,讲"本周主线 + 下周要看什么",不要重复 brief 的句子。"""
+
+
+def load_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def build_facts(d: dict) -> dict:
+    """从页面 payload 里抽出模型可用的最小事实集。"""
+    rd = d.get("daily_read") or {}
+    stats = rd.get("stats") or {}
+    imp = rd.get("impact") or {}
+    ext = rd.get("external") or {}
+    outlook = d.get("outlook") or {}
+    today = d.get("today")
+
+    events = []
+    for e in (outlook.get("calendar") or []):
+        if str(e.get("date", "")) < str(today or ""):
+            continue
+        events.append({
+            "date": e.get("date"), "time": e.get("time_cst"),
+            "event": e.get("event"), "importance": e.get("importance"),
+            "consensus": e.get("consensus"), "bias": e.get("bias"),
+        })
+    events = events[:5]
+
+    drivers = []
+    for x in (outlook.get("drivers") or [])[:4]:
+        drivers.append({"date": x.get("date"), "title": x.get("title"),
+                        "impact": x.get("impact"), "source": x.get("source")})
+
+    levels = d.get("levels") or {}
+    lv = []
+    for side in ("resistance", "support"):
+        for r in (levels.get(side) or [])[:2]:
+            lv.append({"label": r.get("label"), "price": r.get("price"),
+                       "stars": r.get("stars"), "basis": (r.get("basis") or [])[:3]})
+
+    v = d.get("verdict") or {}
+    return {
+        "today": today,
+        "week_end": (d.get("asof") or {}).get("week_end"),
+        "price": stats.get("price") or (d.get("market") or {}).get("xau", {}).get("last"),
+        "day_chg_pct": stats.get("chg"),
+        "day_range": stats.get("range"),
+        "close_pos_pct": stats.get("close_pos"),
+        "rsi_daily": stats.get("rsi"),
+        "ma_dev_pct": stats.get("dev"),
+        "week_chg_from_open_pct": None,
+        "tech_rows": [f"{r.get('k')}:{r.get('v')} {r.get('note')}" for r in (rd.get("rows") or [])],
+        "external_rows": [f"{r.get('k')}:{r.get('v')} {r.get('note')}"
+                          for r in (ext.get("rows") or [])],
+        "external_headline": ext.get("headline"),
+        "verdict": {
+            "w4": (v.get("w4") or {}).get("direction"),
+            "w4_conf": (v.get("w4") or {}).get("confidence"),
+            "m3": (v.get("m3") or {}).get("direction"),
+            "m3_conf": (v.get("m3") or {}).get("confidence"),
+            "y1": (v.get("y1") or {}).get("direction"),
+            "y1_conf": (v.get("y1") or {}).get("confidence"),
+            "invalidate": (v.get("w4") or {}).get("invalidate"),
+        },
+        "impact": {
+            "headline": imp.get("headline"),
+            "rows": [f"{r.get('k')}:{r.get('v')} {r.get('note')}" for r in (imp.get("rows") or [])],
+        },
+        "levels": lv,
+        "events": events,
+        "drivers": drivers,
+        "ranges": d.get("ranges"),
+        "review": {"weekly_winrate": (d.get("review") or {}).get("weekly", {}).get("winrate")},
+    }
+
+
+def render_facts(f: dict) -> str:
+    lines = ["【事实清单】"]
+    for k, label in (("today", "数据日"), ("week_end", "周线判断基准日"), ("price", "现价"),
+                     ("day_chg_pct", "当日涨跌%"), ("day_range", "当日振幅(美元)"),
+                     ("close_pos_pct", "当日收盘位于区间%"), ("rsi_daily", "日线RSI")):
+        if f.get(k) is not None:
+            lines.append(f"- {label}:{f[k]}")
+    if f.get("ma_dev_pct"):
+        dev = ", ".join(f"MA{n} {v:+.2f}%" for n, v in f["ma_dev_pct"].items() if v is not None)
+        lines.append(f"- 均线偏离:{dev}")
+    for title, key in (("技术面读数", "tech_rows"), ("外部因素读数", "external_rows")):
+        rows = f.get(key) or []
+        if rows:
+            lines.append(f"- {title}:")
+            lines.extend(f"  · {r}" for r in rows)
+    if f.get("external_headline"):
+        lines.append(f"- 同向/反向判定:{f['external_headline']}")
+    v = f.get("verdict") or {}
+    lines.append(f"- 判断:4周 {v.get('w4')}({v.get('w4_conf')}%),3月 {v.get('m3')}"
+                 f"({v.get('m3_conf')}%),12月 {v.get('y1')}({v.get('y1_conf')}%)")
+    if v.get("invalidate"):
+        lines.append(f"- 失效条件:{v['invalidate']}")
+    imp = f.get("impact") or {}
+    if imp.get("headline"):
+        lines.append(f"- 判断变化:{imp['headline']}")
+    for r in (imp.get("rows") or []):
+        lines.append(f"  · {r}")
+    if f.get("levels"):
+        lines.append("- 关键位:" + ";".join(
+            f"{x.get('label')} {x.get('price')}({x.get('stars')}星,依据 {'/'.join(x.get('basis') or [])})"
+            for x in f["levels"]))
+    if f.get("events"):
+        lines.append("- 待发生事件(人工日历):")
+        for e in f["events"]:
+            bits = [f"{e.get('date')} {e.get('time') or ''}", str(e.get("event")),
+                    f"重要性{e.get('importance')}/5"]
+            if e.get("consensus"):
+                bits.append(f"预期:{e['consensus']}")
+            if e.get("bias"):
+                bits.append(f"方向提示:{e['bias']}")
+            lines.append("  · " + " | ".join(bits))
+    else:
+        lines.append("- 待发生事件:人工日历中没有登记")
+    if f.get("drivers"):
+        lines.append("- 近几日驱动(人工维护,含来源):")
+        for x in f["drivers"]:
+            lines.append(f"  · {x.get('date')} {x.get('title')}({x.get('impact')},来源 {x.get('source')})")
+    return "\n".join(lines)
+
+
+def post_chat(base, key, model, system, user, timeout):
+    url = base.rstrip("/") + "/chat/completions"
+    body = json.dumps({
+        "model": model,
+        "messages": [{"role": "system", "content": system},
+                     {"role": "user", "content": user}],
+        "temperature": 0.3,
+        "max_tokens": 1200,
+    }, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "Content-Type": "application/json; charset=utf-8",
+        "Authorization": "Bearer " + key,
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    return data["choices"][0]["message"]["content"]
+
+
+def parse_note(text):
+    raw = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
+    i, j = raw.find("{"), raw.rfind("}")
+    if i < 0 or j < 0:
+        raise ValueError("响应中没有 JSON 对象")
+    obj = json.loads(raw[i: j + 1])
+    title = str(obj.get("title") or "").strip()[:40]
+    sections = []
+    for s in obj.get("sections") or []:
+        k = str(s.get("k") or "").strip()
+        t = re.sub(r"\s+", " ", str(s.get("text") or "")).strip()
+        if k and t:
+            sections.append({"k": k, "text": t})
+    if not sections:
+        raise ValueError("sections 为空")
+    total = sum(len(s["text"]) for s in sections)
+    if total > MAX_CHARS:
+        raise ValueError(f"正文过长:{total} 字")
+    push = obj.get("push") or {}
+    brief = re.sub(r"\s+", " ", str(push.get("brief") or "")).strip()[:160]
+    weekly = re.sub(r"\s+", " ", str(push.get("weekly") or "")).strip()[:260]
+    return {"title": title or "当日主线", "sections": sections,
+            "push": {"brief": brief, "weekly": weekly}}
+
+
+def main():
+    load_env()
+    key = (os.environ.get("LLM_API_KEY") or "").strip()
+    base = (os.environ.get("LLM_BASE_URL") or "").strip() or DEFAULT_BASE
+    model = (os.environ.get("LLM_MODEL") or "").strip() or DEFAULT_MODEL
+    timeout = int(os.environ.get("LLM_TIMEOUT") or 90)
+    dry = os.environ.get("NOTE_DRY_RUN") == "1"
+
+    if not key:
+        print("LLM_API_KEY 未配置(本地写 .env,云端写 GitHub Secrets),跳过模型叙事。",
+              file=sys.stderr)
+        return 0
+
+    d = load_json(LATEST)
+    if not d:
+        print("缺少 site/data/latest.json,请先运行 analyze.py", file=sys.stderr)
+        return 1
+
+    facts = build_facts(d)
+    prompt = render_facts(facts)
+    if dry:
+        print("--- 提示词 ---")
+        print(prompt)
+
+    text = ""
+    for attempt in range(2):
+        try:
+            text = post_chat(base, key, model, SYSTEM, prompt, timeout)
+            break
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", "ignore")[:300]
+            except Exception:  # noqa: BLE001
+                pass
+            print(f"模型接口返回 HTTP {exc.code}:{detail}", file=sys.stderr)
+            if exc.code in (401, 402, 403, 404):
+                return 0
+        except (urllib.error.URLError, TimeoutError, OSError, KeyError) as exc:
+            print(f"模型调用失败(第 {attempt + 1} 次):{exc}", file=sys.stderr)
+    if not text:
+        print("模型未返回内容,保留上一份叙事。", file=sys.stderr)
+        return 0
+    if dry:
+        print("--- 原始返回 ---")
+        print(text)
+
+    try:
+        note = parse_note(text)
+    except Exception as exc:  # noqa: BLE001
+        print(f"模型输出不可用({exc}),保留上一份叙事。", file=sys.stderr)
+        return 0
+
+    if dry:
+        print("--- 解析结果 ---")
+        print(json.dumps(note, ensure_ascii=False, indent=1))
+        return 0
+
+    payload = {
+        "_note": "由 scripts/gen_note.py 调用模型生成;事实来自 site/data/latest.json,不引入外部信息。",
+        "date": d.get("today"),
+        "title": note["title"],
+        "author": f"模型:{model}",
+        "updated": datetime.now(CST).strftime("%Y-%m-%d %H:%M"),
+        "sections": note["sections"],
+        "push": note["push"],
+    }
+    with open(NOTE, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=1)
+    print(f"写入 {NOTE}({sum(len(s['text']) for s in note['sections'])} 字)")
+
+    import analyze  # noqa: PLC0415  重跑一次,让叙事进入页面数据
+    analyze.main()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

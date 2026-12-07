@@ -130,8 +130,9 @@ def main():
             print("读取旧快照失败(忽略):", exc, file=sys.stderr)
 
 
-    # ---- 实时报价 ----
-    codes = ["hf_XAU", "hf_GC", "hf_SI", "gds_AUTD", "fx_susdcny", "DINIW"]
+    # ---- 实时报价(含跨资产:股市 / 加密 / 美元 / 沪伦价差)
+    codes = ["hf_XAU", "hf_GC", "hf_SI", "gds_AUTD", "fx_susdcny", "DINIW",
+             "hf_BTC", "int_sp500", "int_nasdaq", "int_dji", "s_sh000001"]
     try:
         q = sina_quotes(codes)
         payload["quotes"] = q
@@ -165,7 +166,7 @@ def main():
 
     # ---- FRED 宏观 ----
     payload["fred"] = {}
-    for sid in ("DFII10", "DGS10", "T10YIE", "VIXCLS", "DTWEXBGS", "T10Y2Y"):
+    for sid in ("DFII10", "DGS10", "DGS2", "T10YIE", "VIXCLS", "DTWEXBGS", "T10Y2Y"):
         try:
             rows = fred(sid)
             payload["fred"][sid] = rows

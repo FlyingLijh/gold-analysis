@@ -108,6 +108,41 @@ App Store 装 **Bark** → 打开首页,`https://api.day.app/xxxxxxxx/...` 里�
 
 ## 九、内容怎么维护
 
+### 9.1 昨日变动解读(页面第二屏)
+
+「昨日变动解读」由两半组成,自动与人工严格分开:
+
+| 分区 | 内容 | 来源 | 是否自动 |
+|---|---|---|---|
+| 技术面 | 昨日 K 线读数(涨跌、振幅/日线 ATR、日内收盘位置)、MA20/MA60 偏离、日线 RSI 与 MACD、与 R1/S1 距离、本周周线进度 | 日线与周线聚合 | 自动 |
+| 外部因素 | 标普 500 / 纳斯达克 / 上证、BTC、美元指数、10Y 实际利率与 2Y 名义、10Y 通胀预期、VIX、当日事件 | 新浪财经报价 + FRED | 自动 |
+| 对中长期判断的影响 | 4 周 / 3 月 / 12 月档位是否变化;失效条件是否触及 | 引擎重算(周线比上周、月线比昨日) | 自动 |
+| 当日叙事 | 驱动事件、政策与预期、跨资产联动、判断更新 | `scripts/gen_note.py` 调用大模型 | 模型生成 |
+
+- 自动部分只报读数、同向反向与「是否触及」,**不做因果断言**;需要因果解释的写在 `daily_note.json` 里。
+- 文案里的政策与机构观点来自人工维护,页面不抓新闻;该项在卡片上标注「依赖 outlook.json 维护」。
+- `daily_note.json` 的 `date` 与当日数据日相差超过 3 天即自动隐藏,避免旧叙事挂在最新页面上。
+
+### 9.3 大模型叙事(可选)
+
+`scripts/gen_note.py` 把规则引擎算好的一份【事实清单】交给模型,要求它只使用清单内的数字与条目,
+输出四段叙事写回 `content/daily_note.json`,再重跑 `analyze.py` 让叙事进入页面。
+
+| 变量 | 位置 | 说明 |
+|---|---|---|
+| `LLM_API_KEY` | Secrets(云端)/ `.env`(本地) | **必填**。缺失时整块跳过,不报错 |
+| `LLM_BASE_URL` | Variables(可选) | 默认 `https://api.deepseek.com` |
+| `LLM_MODEL` | Variables(可选) | 默认 `deepseek-flash` |
+
+本地跑:复制 `.env.example` 为 `.env`(已被 gitignore),填 `LLM_API_KEY` 即可,根地址与模型名留空用默认值。
+
+- 三个变量缺任意一个,或调用失败、输出不是合法 JSON、正文超过 1600 字:脚本打印原因后**退出码仍为 0**,
+  保留上一份叙事,不中断构建。
+- 提示词强制三条:只用清单内信息、条件判断写成「若…则…」、不写投资建议与仓位。
+- 本地自测:`NOTE_DRY_RUN=1 python3 scripts/gen_note.py` 只打印提示词与模型返回,不写文件。
+
+### 9.2 前瞻栏目
+
 `content/outlook.json` 是前瞻栏目唯一数据源:
 
 | 字段 | 用途 | 频率 |
@@ -124,7 +159,7 @@ App Store 装 **Bark** → 打开首页,`https://api.day.app/xxxxxxxx/...` 里�
 
 ```
 scripts/  fetch_data.py  fetch_flows.py(CFTC)  analyze.py(周/月/年引擎)  lib_attrib.py  lib_indicators.py  push_bark.py
-content/  outlook.json  flows.json(央行/ETF/消费,人工维护)
+content/  outlook.json  flows.json(央行/ETF/消费,人工)  daily_note.json(当日叙事,人工)
 site/     index.html  archive.html  assets/  data/
 docs/     01-网页内容框架.md   screenshots/
 .github/workflows/daily.yml

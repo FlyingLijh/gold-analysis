@@ -515,6 +515,288 @@ def zone(dir_key, res, sup, c, wide=False):
     return [round(s1), round(r1)]
 
 
+# ------------------------------------------------------------------ 昨日变动解读
+def tech_read(daily, week, price, decision, today):
+    """昨日日线读数 + 本周周线进度。daily 的最后一根是最近完成的交易日。"""
+    d0 = len(daily.c) - 1
+    if d0 < 1:
+        return None
+    date = daily.dates[d0]
+    o, lo, hi, raw_cl = daily.o[d0], daily.l[d0], daily.h[d0], daily.c[d0]
+    intraday = date == today
+    # 当日尚未收线时,用实时价代替日线收盘,避免同一张卡片出现两个“最新价”
+    cl = price if (intraday and price) else raw_cl
+    if intraday:
+        # 日线最后一根可能滞后于实时报价,把实时价并入当日区间,避免收盘位置被夹到 0/100
+        lo, hi = min(lo, cl), max(hi, cl)
+    chg = (cl / daily.c[d0 - 1] - 1) * 100
+    rng = hi - lo
+    atr = daily.atr[d0] or rng or 1.0
+    close_pos = min(100.0, max(0.0, (cl - lo) / rng * 100)) if rng > 0 else 50.0
+    ma = {n: daily.at(d0, n) for n in (20, 60, 120, 250)}
+    dev = {n: ((cl / v - 1) * 100 if v else None) for n, v in ma.items()}
+    rsi, rsi_p = daily.rsi[d0], daily.rsi[d0 - 1]
+    hist, hist_p = daily.hist[d0], daily.hist[d0 - 1]
+    label = "昨日" if date != today else "今日"
+    r1, s1 = decision.get("R"), decision.get("S")
+
+    rows = [{
+        "k": "K线",
+        "v": f"{chg:+.2f}%",
+        "dir": 1 if chg > 0 else -1 if chg < 0 else 0,
+        "note": (f"{label}({date[5:]}){'最新' if intraday else '收'} {cl:,.1f},振幅 {rng:,.0f} 美元"
+                 f"({rng / atr:.2f}×日线 ATR),处于日内 {close_pos:.0f}% 位置"
+                 f"{',实体几乎不含方向' if rng and abs(cl - o) / rng < 0.2 else ''}"
+                 f"{',当日尚未收线。' if intraday else '。'}"),
+    }]
+
+    ma_bits = [f"MA{n}({ma[n]:,.0f}){'上方' if dev[n] > 0 else '下方'} {abs(dev[n]):.1f}%"
+               for n in (20, 60) if dev[n] is not None]
+    mom_bits = []
+    if rsi is not None:
+        mom_bits.append(f"日线 RSI {rsi:.1f}" + (f"(前值 {rsi_p:.1f})" if rsi_p is not None else ""))
+    if hist is not None and hist_p is not None:
+        mom_bits.append(f"MACD {'红柱' if hist > 0 else '绿柱'} {hist:+.1f}"
+                        f"({'放大' if abs(hist) > abs(hist_p) else '收窄'})")
+    note2 = ("均线:" + "、".join(ma_bits)) if ma_bits else ""
+    if mom_bits:
+        note2 += (";" if note2 else "") + "、".join(mom_bits)
+    if note2:
+        rows.append({
+            "k": "均线动量",
+            "v": f"RSI {rsi:.1f}" if rsi is not None else "—",
+            "dir": 1 if (dev.get(20) or 0) > 0 else -1,
+            "note": note2 + "。",
+        })
+
+    vs_r = None
+    lv_bits = []
+    if r1:
+        vs_r = (price / r1 - 1) * 100
+        lv_bits.append(f"紧贴 R1 {r1:,.0f}" if abs(vs_r) < 0.15
+                       else f"{'站上' if vs_r > 0 else '低于'} R1 {r1:,.0f} {abs(vs_r):.1f}%")
+    if s1:
+        vs_s = (price / s1 - 1) * 100
+        lv_bits.append(f"{'高于' if vs_s > 0 else '跌破'} S1 {s1:,.0f} {abs(vs_s):.1f}%")
+    if lv_bits:
+        rows.append({
+            "k": "关键位",
+            "v": f"{vs_r:+.2f}%" if vs_r is not None else "—",
+            "dir": 0 if (vs_r is not None and abs(vs_r) < 0.15) else (1 if (vs_r or 0) > 0 else -1),
+            "note": f"现价 {price:,.1f}," + "、".join(lv_bits) + "。",
+        })
+
+    if week:
+        complete = week["date"] < today
+        y, mo, d = (int(x) for x in week["date"].split("-"))
+        start = (datetime(y, mo, d) - timedelta(days=datetime(y, mo, d).weekday())).strftime("%m-%d")
+        wchg = (week["c"] / week["o"] - 1) * 100 if week.get("o") else 0.0
+        rows.append({
+            "k": "周线进度",
+            "v": "已收线" if complete else "进行中",
+            "dir": 1 if wchg > 0 else -1 if wchg < 0 else 0,
+            "note": (f"本周({start} 起)自周初 {wchg:+.1f}%,现价 {price:,.1f};"
+                     + ("该周线已收线并计入判断。" if complete else "周五收盘才计入周线判断。")),
+        })
+
+    return {
+        "date": date, "prev_date": daily.dates[d0 - 1], "label": label,
+        "stats": {
+            "open": round(o, 2), "close": round(cl, 2), "bar_close": round(raw_cl, 2),
+            "high": round(hi, 2), "low": round(lo, 2),
+            "chg": round(chg, 2), "range": round(rng, 1), "range_atr": round(rng / atr, 2),
+            "close_pos": round(close_pos), "atr": round(atr, 1),
+            "rsi": None if rsi is None else round(rsi, 1),
+            "macd_hist": None if hist is None else round(hist, 1),
+            "dev": {str(n): (None if v is None else round(v, 2)) for n, v in dev.items()},
+            "price": round(price, 2),
+            "vs_r1": None if vs_r is None else round(vs_r, 2),
+        },
+        "rows": rows,
+    }
+
+
+def impact_read(now, prev, changed, inval_w, decision, price, week, today):
+    """单日变动对 4 周 / 3 月 / 12 月判断的影响。now/prev 为 {w4,m3,y1: {label,conf,key}}。"""
+    names = {"w4": "4周", "m3": "3月", "y1": "12月"}
+    same_note = {"w4": "与上周同档", "m3": "与昨日同档", "y1": "与昨日同档"}
+    rows = []
+    for key in ("w4", "m3", "y1"):
+        n = now.get(key) or {}
+        if not n.get("label"):
+            continue
+        ch = bool(changed.get(key))
+        p = prev.get(key) or {}
+        rows.append({
+            "k": names[key],
+            "v": f"{n['label']} {n.get('conf')}%",
+            "dir": (1 if str(n.get("key", "")).startswith("bull")
+                    else -1 if str(n.get("key", "")).startswith("bear") else 0),
+            "changed": ch,
+            "note": (f"由 {p.get('label')} {p.get('conf', '—')}% 变为 {n['label']} {n.get('conf')}%"
+                     if ch and p.get("label") else same_note[key]),
+        })
+
+    r1 = decision.get("R")
+    hit, status = None, ""
+    if r1 and week:
+        complete = week["date"] < today
+        ref = week["c"] if complete else price
+        hit = ref > r1
+        if hit:
+            status = (";本周周线已收在其上,下期按失效处理" if complete
+                      else ";本周尚未收线,周五收盘是确认点")
+        else:
+            status = f";本周{'收盘' if complete else '现价'}距该位 {abs(ref / r1 - 1) * 100:.1f}%"
+    if inval_w:
+        if hit is None:
+            v = "—"
+        elif not hit:
+            v = "未触及"
+        elif week and week["date"] >= today:
+            v = "已触及,待周五收盘"
+        else:
+            v = "已触发"
+        rows.append({
+            "k": "失效条件", "v": v, "dir": 1 if hit else 0,
+            "note": inval_w + (status or "") + "。",
+        })
+
+    if any(changed.values()):
+        hit_names = [names[k] for k in ("w4", "m3", "y1") if changed.get(k) and k in names]
+        headline = "、".join(hit_names) + "判断发生变化,见下表"
+    else:
+        w4, m3, y1 = now.get("w4") or {}, now.get("m3") or {}, now.get("y1") or {}
+        headline = (f"4周 {w4.get('label')} {w4.get('conf')}%、3月 {m3.get('label')} {m3.get('conf')}%、"
+                    f"12月 {y1.get('label')} {y1.get('conf')}% 均未变化")
+    return {"changed": any(changed.values()), "headline": headline, "rows": rows}
+
+
+# ------------------------------------------------------------------ 外部因素
+def load_daily_note(daily_date, today):
+    """人工/模型撰写的当日叙事(content/daily_note.json),超过 3 天不再展示。"""
+    path = os.path.join(CONTENT, "daily_note.json")
+    if not os.path.exists(path):
+        return None
+    try:
+        note = json.load(open(path, encoding="utf-8"))
+        d = str(note.get("date") or "")
+        gap = abs((datetime.strptime(today, "%Y-%m-%d")
+                   - datetime.strptime(d, "%Y-%m-%d")).days)
+    except Exception:  # noqa: BLE001
+        return None
+    return note if gap <= 3 else None
+
+
+def parse_cross(q):
+    """跨资产实时报价 → {sp500,nasdaq,dji,sse,btc,dxy} 的最新值与当日涨跌。"""
+    out = {}
+    for key, code in (("sp500", "int_sp500"), ("nasdaq", "int_nasdaq"),
+                      ("dji", "int_dji"), ("sse", "s_sh000001")):
+        row = q.get(code) or []
+        if len(row) >= 4:
+            last, pct = fnum(row[1]), fnum(row[3])
+            if last is not None and pct is not None:
+                out[key] = {"last": last, "pct": pct}
+    b = q.get("hf_BTC") or []
+    if len(b) > 7:
+        last, prev = fnum(b[0]), fnum(b[7])
+        if last and prev:
+            out["btc"] = {"last": last, "pct": (last / prev - 1) * 100}
+    d = q.get("DINIW") or []
+    if len(d) > 7:
+        last, prev = fnum(d[1]), fnum(d[5])
+        if last and prev:
+            out["dxy"] = {"last": last, "pct": (last / prev - 1) * 100}
+    return out
+
+
+def external_read(cross, FS, gold_chg, events, today):
+    """股市 / 加密 / 美元 / 利率预期 / 情绪 / 政策事件 —— 只报读数与同向反向,不做因果断言。"""
+    rows = []
+
+    eq = [(n, cross[k]["pct"]) for k, n in
+          (("sp500", "标普500"), ("nasdaq", "纳斯达克"), ("sse", "上证")) if cross.get(k)]
+    if eq:
+        avg = sum(v for _, v in eq) / len(eq)
+        rows.append({
+            "k": "股市", "v": f"{avg:+.2f}%", "dir": 1 if avg > 0 else -1 if avg < 0 else 0,
+            "note": "、".join(f"{n} {v:+.2f}%" for n, v in eq) + "。风险偏好读数,与金价多为反向。",
+        })
+
+    bt = cross.get("btc")
+    if bt:
+        rows.append({
+            "k": "加密", "v": f"{bt['pct']:+.2f}%", "dir": 1 if bt["pct"] > 0 else -1,
+            "note": (f"BTC {bt['last']:,.0f}({bt['pct']:+.2f}%)。与金价同向多为流动性与避险共振,"
+                     "反向时按替代或去杠杆解读;单日联动不足以支撑趋势判断。"),
+        })
+
+    def diff(sid, scale=100.0):
+        ser = FS.get(sid) or []
+        if len(ser) < 2:
+            return None
+        return ser[-1][1], (ser[-1][1] - ser[-2][1]) * scale
+
+    bits, lead = [], None
+    for name, sid in (("10Y 实际利率", "DFII10"), ("2Y 名义", "DGS2"), ("10Y 通胀预期", "T10YIE")):
+        t = diff(sid)
+        if t:
+            bits.append(f"{name} {t[0]:.2f}%({t[1]:+.0f}bp)")
+            if lead is None:
+                lead = t[1]
+    if bits:
+        rows.append({
+            "k": "利率预期", "v": (f"{lead:+.0f}bp" if lead is not None else "—"),
+            "dir": -1 if (lead or 0) > 0 else 1 if (lead or 0) < 0 else 0,
+            "note": "、".join(bits) + "。2Y 更贴近政策路径定价;实际利率上行通常压制金价。",
+        })
+
+    dxy = cross.get("dxy")
+    vix = diff("VIXCLS", 1.0)
+    risk_bits = []
+    if dxy:
+        risk_bits.append(f"美元指数 {dxy['last']:.2f}({dxy['pct']:+.2f}%)")
+    if vix:
+        risk_bits.append(f"VIX {vix[0]:.1f}({vix[1]:+.1f})")
+    if risk_bits:
+        rows.append({
+            "k": "美元与情绪", "v": f"{dxy['pct']:+.2f}%" if dxy else "—",
+            "dir": -1 if (dxy and dxy["pct"] > 0) else 1 if (dxy and dxy["pct"] < 0) else 0,
+            "note": "、".join(risk_bits) + "。美元走强与波动率抬升通常同时压制金价。",
+        })
+
+    if events:
+        e = events[0]
+        imp = int(e.get("importance") or 0)
+        rows.append({
+            "k": "政策/事件", "v": e.get("time_cst") or "—", "dir": 0,
+            "note": (f"{e.get('event')}(重要性 {imp}/5)。"
+                     + (f"市场预期:{e.get('consensus')}。" if e.get("consensus") else "")
+                     + "该栏来自 content/outlook.json 的人工维护,不是自动抓取的新闻。"),
+        })
+    else:
+        rows.append({
+            "k": "政策/事件", "v": "无", "dir": 0,
+            "note": "人工日历里昨日与今日无标记事件;此项依赖 content/outlook.json 维护。",
+        })
+
+    sign = 1 if gold_chg > 0 else -1 if gold_chg < 0 else 0
+    pairs = [("标普", cross.get("sp500", {}).get("pct")), ("BTC", bt["pct"] if bt else None)]
+    same = [n for n, p in pairs if p is not None and sign and p * sign > 0]
+    opp = [n for n, p in pairs if p is not None and sign and p * sign < 0]
+    head = [f"金价 {gold_chg:+.2f}%"]
+    if same:
+        head.append("同向:" + "、".join(same))
+    if opp:
+        head.append("反向:" + "、".join(opp))
+    if dxy:
+        head.append(f"美元 {dxy['pct']:+.2f}%")
+    if lead is not None:
+        head.append(f"实际利率 {lead:+.0f}bp")
+    return {"headline": " · ".join(head), "rows": rows}
+
+
 # ------------------------------------------------------------------ 主流程
 def main():
     raw = json.load(open(RAW, encoding="utf-8"))
@@ -555,7 +837,7 @@ def main():
 
     fred = raw.get("fred", {})
     FS = {sid: [(r["date"], r["v"]) for r in fred.get(sid, [])]
-          for sid in ("DFII10", "DGS10", "T10YIE", "VIXCLS", "DTWEXBGS", "T10Y2Y")}
+          for sid in ("DFII10", "DGS10", "DGS2", "T10YIE", "VIXCLS", "DTWEXBGS", "T10Y2Y")}
     xag_map = {b["date"]: b["c"] for b in (raw.get("k_xag") or [])}
     ratio = [(d, cc / xag_map[d]) for d, cc in zip(daily.dates, daily.c) if d in xag_map]
 
@@ -740,6 +1022,45 @@ def main():
         headline_w = f"中期多空僵持,{s_dec:,.0f}–{r_dec:,.0f} 区间内没有胜算"
         invalidate_w = f"周线收于 {r_dec:,.0f} 上方或 {s_dec:,.0f} 下方,区间判断失效"
         bias = "观望,等周线收盘"
+
+    # ---- 昨日变动:技术面读数 + 对三档判断的影响
+    # 周线判断周内不变,所以 4 周档位与上一周比;3 月 / 12 月用截至昨日的数据重算一遍再比。
+    _, total_cmp, _ = score_frame(w, iw, ctx, monthly=False)
+    cmp_dir, _ = direction_of(total_cmp)
+    if iw >= 1:
+        _, ptotal_cmp, pdet_cmp = score_frame(w, iw - 1, build_ctx(w.dates[iw - 1]), monthly=False)
+        pconf_cmp, _, _ = confidence(ptotal_cmp, pdet_cmp)
+    else:
+        ptotal_cmp, pconf_cmp = total_cmp, conf
+    pdir_cmp, _ = direction_of(ptotal_cmp)
+
+    m_prev = Frame(agg(bars[:-1], "month")) if len(bars) > 420 else m
+    ipv = len(m_prev.c) - 1
+    pctx_m = build_ctx(m_prev.dates[ipv])
+    _, mtotal_p, mdet_p = score_frame(m_prev, ipv, pctx_m, monthly=True)
+    _, ytotal_p, ydet_p = score_year(m_prev, ipv, pctx_m, stats)
+    mdir_p, _ = direction_of(mtotal_p)
+    ydir_p, _ = direction_of(ytotal_p)
+    mconf_p, _, _ = confidence(mtotal_p, mdet_p)
+    yconf_p, _, _ = confidence(ytotal_p, ydet_p)
+
+    week_now = w_all[-1] if w_all else None
+    tech = tech_read(daily, week_now, px, {"R": r_dec, "S": s_dec}, TODAY)
+    daily_read = None
+    if tech:
+        judge_now = {"w4": {"label": dir_label, "conf": conf, "key": dir_key},
+                     "m3": {"label": mdir, "conf": mconf, "key": mkey},
+                     "y1": {"label": ydir, "conf": yconf, "key": ykey}}
+        judge_prev = {"w4": {"label": pdir_cmp, "conf": pconf_cmp},
+                      "m3": {"label": mdir_p, "conf": mconf_p},
+                      "y1": {"label": ydir_p, "conf": yconf_p}}
+        judge_changed = {"w4": dir_label != pdir_cmp, "m3": mdir != mdir_p, "y1": ydir != ydir_p}
+        daily_read = dict(tech, impact=impact_read(
+            judge_now, judge_prev, judge_changed, invalidate_w,
+            {"R": r_dec, "S": s_dec}, px, week_now, TODAY))
+        cross = parse_cross(raw.get("quotes", {}))
+        daily_read["external"] = external_read(cross, FS, tech["stats"]["chg"], ev_near[:1], TODAY)
+        daily_read["note"] = load_daily_note(tech["date"], TODAY)
 
     if mkey.startswith("bear"):
         headline_m = f"月线结构偏空,3 个月内主看 {zone_m[0]:,.0f}–{zone_m[1]:,.0f}"
@@ -1204,6 +1525,7 @@ def main():
         "week_change": changes,
         "conflict": conflict,
         "brief": brief,
+        "daily_read": daily_read,
         "participants": participants,
         "attribution": attribution,
         "monthly": monthly,
@@ -1273,15 +1595,30 @@ def main():
     flow_line = ""
     if participants and participants[0].get("auto"):
         flow_line = f"\n资金:投机净多 {participants[0]['amount'].split('/')[-1].strip()}({participants[0]['period']})"
+
+    # 模型叙事里的推送文案(daily_note.push),没有就用规则文案兜底
+    mpush = ((daily_read or {}).get("note") or {}).get("push") or {}
+    m_brief = (mpush.get("brief") or "").strip()
+    m_weekly = (mpush.get("weekly") or "").strip()
+
     weekly_body = (f"4周 {dir_label} {conf}% | 3月 {mdir} {mconf}% | 12月 {ydir} {yconf}%\n"
                    f"周线决策位 阻力 {r_dec:,.0f} / 支撑 {s_dec:,.0f}\n{headline_w}" + flow_line)
+    if m_weekly:
+        weekly_body = (m_weekly + f"\n4周 {dir_label} {conf}% | 3月 {mdir} {mconf}% "
+                       f"| 12月 {ydir} {yconf}%" + flow_line)
     news_line = ""
     if news_head:
         tag = {"bull": "利多", "bear": "利空"}.get(news_head.get("impact"), "中性")
         news_line = f"\n要闻({news_head['date'][5:]}·{tag}):{news_head['title']}"
-    daily_body = (brief["text"] + news_line + flow_line
-                  + f"\n4 周判断:{dir_label}({conf}%,周内不变)"
-                  + f"\n目标区间 {zone_w[0]:,.0f}–{zone_w[1]:,.0f}")
+    if m_brief:
+        tail = f"关键位 R {r_dec:,.0f} / S {s_dec:,.0f}"
+        if dir_label not in m_brief:
+            tail += f" · 4周 {dir_label} {conf}%"
+        daily_body = m_brief + "\n" + tail + news_line
+    else:
+        daily_body = (brief["text"] + news_line + flow_line
+                      + f"\n4 周判断:{dir_label}({conf}%,周内不变)"
+                      + f"\n目标区间 {zone_w[0]:,.0f}–{zone_w[1]:,.0f}")
 
     json.dump({
         "title": f"黄金周报 {asof_date[5:]}",

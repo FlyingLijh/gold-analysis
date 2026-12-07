@@ -1,0 +1,12 @@
+{
+ "_note": "当日叙事:由 scripts/gen_note.py 调用大模型生成;模型不可用时保留上一份,超过 3 天自动隐藏。也可手工填写,author 改为 手工 即可。push 字段是同一份生成里的推送文案。",
+ "date": "",
+ "title": "",
+ "author": "",
+ "updated": "",
+ "sections": [],
+ "push": {
+  "brief": "",
+  "weekly": ""
+ }
+}

@@ -20,7 +20,7 @@
   const MA_COLORS = ['#e2b45c', '#7aa2f7', '#b57edc', '#5fbf9f'];
   const PER_MONTH = { weekly: 4.33, monthly: 1, daily: 21 };
 
-  let DATA = null, chart = null, radarChart = null;
+  let DATA = null, chart = null, radarChart = null, foldsWired = false;
   let tf = 'weekly', zoomMonths = 36, scTab = 'weekly', rvTab = 'weekly', olTab = 'calendar', moIdx = 0;
 
   /* ---------------------------------------------------- 加载 */
@@ -52,6 +52,7 @@
     document.title = `黄金周报 ${d.asof.week_end} · 4周${d.verdict.w4.direction} · 3月${d.verdict.m3.direction}`;
     renderHeader(d);
     renderHero(d);
+    renderRead(d);
     renderVerdict(d);
     renderBrief(d);
     renderChanges(d);
@@ -68,6 +69,69 @@
     $('#disclaimer').textContent = d.disclaimer || '';
     $('#foot-meta').textContent =
       `生成于 ${d.generated_at} · 行情源:新浪财经 / FRED · 周线判断基准日 ${d.asof.week_end}`;
+    if (!foldsWired) { wireFolds(); foldsWired = true; }
+  }
+
+  /* ---------------------------------------------------- 折叠低频模块 */
+  function wireFolds() {
+    $$('.foldable .fold-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sec = btn.closest('.foldable');
+        const collapsed = sec.classList.toggle('collapsed');
+        btn.textContent = collapsed ? '展开' : '收起';
+        btn.setAttribute('aria-expanded', String(!collapsed));
+        if (!collapsed && chart) chart.resize();
+      });
+    });
+  }
+
+  /* ---------------------------------------------------- 昨日变动解读 */
+  function renderRead(d) {
+    const r = d.daily_read;
+    const sec = $('#sec-read');
+    if (!sec) return;
+    const techRows = (r && (r.rows || r.tech)) || [];
+    if (!r || !techRows.length) { sec.hidden = true; return; }
+    sec.hidden = false;
+    $('#read-asof').textContent =
+      `${r.label} ${r.date.slice(5)} 日线 · 周线基准 ${d.asof.week_end.slice(5)}(判断不随日内变动)`;
+
+    const cell = (x, extra) => `
+      <div class="rr${extra || ''}">
+        <span class="rr-k">${esc(x.k)}</span>
+        <span class="rr-v ${x.dir > 0 ? 'up' : x.dir < 0 ? 'down' : ''}">${esc(x.v)}</span>
+        <span class="rr-n">${esc(x.note || '')}</span>
+      </div>`;
+    $('#read-tech').innerHTML = techRows.map((x) => cell(x, '')).join('');
+
+    const im = r.impact || {};
+    const lead = $('#read-impact-lead');
+    lead.textContent = im.headline || '—';
+    lead.className = im.changed ? 'ri-changed' : '';
+    $('#read-impact').innerHTML = (im.rows || [])
+      .map((x) => cell(x, x.changed ? ' rr-chg' : '')).join('');
+
+    const ext = r.external || {};
+    const extRows = ext.rows || [];
+    const sub = $('#read-ext-sub');
+    if (sub) sub.hidden = !extRows.length;
+    const extLead = $('#read-ext-lead');
+    if (extLead) extLead.textContent = ext.headline || '';
+    $('#read-ext').innerHTML = extRows.map((x) => cell(x, '')).join('');
+
+    const note = r.note;
+    const nb = $('#read-note');
+    if (nb) {
+      const secs = (((note && note.sections) || [])).filter((s) => s && s.text);
+      nb.hidden = !secs.length;
+      if (secs.length) {
+        nb.innerHTML =
+          `<div class="note-head">${esc(note.title || '当日叙事')}`
+          + `<span>${esc(note.author || '')} ${esc(note.updated || '')}</span></div>`
+          + secs.map((s) => `<div class="note-sec"><div class="note-k">${esc(s.k)}</div>`
+            + `<div class="note-t">${esc(s.text)}</div></div>`).join('');
+      }
+    }
   }
 
   function renderHeader(d) {
