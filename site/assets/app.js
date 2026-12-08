@@ -126,9 +126,10 @@
       const secs = (((note && note.sections) || [])).filter((s) => s && s.text);
       nb.hidden = !secs.length;
       if (secs.length) {
+        const total = secs.reduce((a, x) => a + (x.text || '').length, 0);
         nb.innerHTML =
           `<div class="note-head">${esc(note.title || '当日叙事')}`
-          + `<span>${esc(note.author || '')} ${esc(note.updated || '')}</span></div>`
+          + `<span>${esc(note.author || '')} ${esc(note.updated || '')} · ${total} 字</span></div>`
           + secs.map((s) => `<div class="note-sec"><div class="note-k">${esc(s.k)}</div>`
             + `<div class="note-t">${esc(s.text)}</div></div>`).join('');
       }
