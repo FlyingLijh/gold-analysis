@@ -264,25 +264,48 @@ def post_chat(base, key, model, system, user, timeout):
     return (content or ""), meta
 
 
-def trim_sections(sections, limit):
-    """超字数时从最长的一段动手,尽量在句末/逗号处截断,保证 ≤limit。"""
+def cut_to(text, cap):
+    """把一段裁到 cap 字以内,尽量停在句号/逗号处。"""
+    if len(text) <= cap:
+        return text
+    seg = text[:cap]
+    for ch in ("。", "!", "?", "；", ";", "，", ",", "、"):
+        k = seg.rfind(ch)
+        if k >= int(cap * 0.6):
+            return seg[: k + 1]
+    return seg
+
+
+def trim_sections(sections, limit, floor=60):
+    """超字数时按比例分配预算,保证每段都有内容,不会把某一段削光。"""
     total = sum(len(x["text"]) for x in sections)
-    guard = 0
-    while total > limit and guard < 200:
-        guard += 1
-        target = max(sections, key=lambda x: len(x["text"]))
-        need = total - limit
-        cut = max(1, len(target["text"]) - need)
-        seg = target["text"][:cut]
-        for ch in ("。", "!", "?", ";", "；", "，", "、", ","):
-            k = seg.rfind(ch)
-            if k >= int(len(seg) * 0.5):
-                seg = seg[: k + 1]
-                break
-        if not seg:
-            break
-        target["text"] = seg
+    if total <= limit or not sections:
+        return sections
+
+    # 第一步:把明显超长的段落压到均值的 1.5 倍
+    avg = limit / len(sections)
+    for x in sections:
+        x["text"] = cut_to(x["text"], int(avg * 1.5))
+
+    # 第二步:按当前长度占比分配预算
+    for _ in range(30):
         total = sum(len(x["text"]) for x in sections)
+        if total <= limit:
+            break
+        weights = [len(x["text"]) for x in sections]
+        wsum = sum(weights) or 1
+        for x, w in zip(sections, weights):
+            cap = max(floor, int(limit * w / wsum))
+            x["text"] = cut_to(x["text"], cap)
+
+    # 第三步:仍超出(都被 floor 托住)时,从最长段尾部逐字削
+    total = sum(len(x["text"]) for x in sections)
+    while total > limit:
+        target = max(sections, key=lambda x: len(x["text"]))
+        if len(target["text"]) <= floor:
+            break
+        target["text"] = target["text"][:-1]
+        total -= 1
     return sections
 
 
@@ -301,10 +324,13 @@ def parse_note(text):
             sections.append({"k": k, "text": t})
     if not sections:
         raise ValueError("sections 为空")
+    total = sum(len(s["text"]) for s in sections)
+    if total > int(MAX_CHARS * 1.25):
+        raise ValueError(f"正文过长:{total} 字(上限 {MAX_CHARS}),请重写")
     sections = trim_sections(sections, MAX_CHARS)
     total = sum(len(s["text"]) for s in sections)
     if total > MAX_CHARS:
-        raise ValueError(f"正文过长:{total} 字")
+        raise ValueError(f"正文仍过长:{total} 字")
     push = obj.get("push") or {}
     brief = re.sub(r"\s+", " ", str(push.get("brief") or "")).strip()[:160]
     weekly = re.sub(r"\s+", " ", str(push.get("weekly") or "")).strip()[:260]
