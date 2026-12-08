@@ -69,11 +69,12 @@ SYSTEM = """你是黄金市场研究员,为中文研究页面写「昨日金价�
 2. 有传导:解释"为什么动"——实际利率与持金机会成本、美元计价、风险偏好、资金流(投机持仓/ETF/央行)、
    加密资产与黄金的替代或共振、地缘与政策风险溢价。至少要走通一条传导链,而不是罗列。
 3. 严格区分"预期"与"事实":已公布的数据、决议、持仓是事实;市场定价的路径(今年还加几次、概率多少)
-   只能引用清单里的原话,清单没有的概率数字一律不写。
+   只能引用清单里的原话(新闻摘录里的调查、问卷、机构表态也算引用,要写清楚是谁说的),
+   清单没有的概率数字一律不写。
 4. 给框架而不是结论:向上站上哪个位意味着什么,向下失守哪个位意味着什么,再点出 1–2 个"裁决节点"
    (清单里的事件),说明它们各自验证或证伪什么。
-5. 只用【事实清单】。机构名与目标价只能来自"机构观点"条目;人物、即时评论、调查结论一律禁止编造;
-   新闻只能引用标题里的事件;点位优先用 R1/R2/S1/S2 与均线数值。
+5. 只用【事实清单】。机构名、人物、调查结论只能来自"新闻摘录"或"机构观点"条目,并注明来源与时间;
+   清单之外的机构、人物、数字一律禁止编造;点位优先用 R1/R2/S1/S2 与均线数值。
 6. 数字与清单一致,不要四舍五入改变量级,不要换算单位。
 7. 不写投资建议、仓位、杠杆、买卖点位指令;条件推演写成"若…则…"。
 
@@ -139,8 +140,9 @@ def build_facts(d: dict) -> dict:
     news = [{"date": x.get("date"), "title": x.get("title"), "impact": x.get("impact")}
             for x in (outlook.get("drivers") or [])
             if recent_cut and str(x.get("date", "")) >= recent_cut][:3]
-    auto_news = [{"time": x.get("time"), "title": x.get("title")}
-                 for x in (rd.get("news") or [])][:5]
+    auto_news = [{"time": x.get("time"), "title": x.get("title"),
+                  "text": (x.get("text") or "")[:420]}
+                 for x in (rd.get("news") or [])][:6]
 
     ma_vals = {f"MA{k}": v for k, v in (stats.get("ma") or {}).items() if v}
     forecasts = [{"institution": x.get("institution"), "target": x.get("target"),
@@ -257,9 +259,11 @@ def render_facts(f: dict) -> str:
     else:
         lines.append("- 待发生事件:人工日历中没有登记")
     if f.get("auto_news"):
-        lines.append("- 过去一天抓取到的新闻标题(自动,只可用标题里的事件,不得引用标题外的数字):")
+        lines.append("- 过去一天的新闻(自动抓取,含正文摘录;引用时注明媒体与时间,数字只能用摘录里的):")
         for x in f["auto_news"]:
             lines.append(f"  · {x.get('time')} {x.get('title')}")
+            if x.get("text"):
+                lines.append(f"    摘录:{x['text']}")
     if f.get("news"):
         lines.append("- 过去 48 小时的新闻(人工维护):")
         for x in f["news"]:
