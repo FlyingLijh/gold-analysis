@@ -130,6 +130,7 @@
         nb.innerHTML =
           `<div class="note-head">${esc(note.title || '当日叙事')}`
           + `<span>${esc(note.author || '')} ${esc(note.updated || '')} · ${total} 字</span></div>`
+          + (note.lead ? `<p class="note-lead">${esc(note.lead)}</p>` : '')
           + secs.map((s) => `<div class="note-sec"><div class="note-k">${esc(s.k)}</div>`
             + `<div class="note-t">${esc(s.text)}</div></div>`).join('');
       }

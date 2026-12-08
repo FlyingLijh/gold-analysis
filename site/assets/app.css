@@ -474,3 +474,6 @@ tr.s td.px{color:#5fe0b0}
 .rn-i span{color:var(--dim);font-variant-numeric:tabular-nums;flex:0 0 auto}
 .rn-i a{color:var(--muted);text-decoration:none}
 .rn-i a:hover{color:var(--gold-2);text-decoration:underline}
+
+/* 叙事开场 */
+.note-lead{margin:8px 0 4px;color:#dbe3ef;font-size:13.5px;line-height:1.85;font-weight:500}

@@ -77,7 +77,7 @@ SYSTEM = """你是黄金市场研究员,为中文研究页面写「昨日金价�
 6. 数字与清单一致,不要四舍五入改变量级,不要换算单位。
 7. 不写投资建议、仓位、杠杆、买卖点位指令;条件推演写成"若…则…"。
 
-结构:一个总标题(不超过 14 字)+ 4 个小节;每节以"emoji + 3–8 字小标题"开头,正文 180–400 字;
+结构:一个总标题(不超过 14 字)+ 一段开场(lead,2–3 句,60–120 字,不设小标题)+ 4 个小节;每节以"emoji + 3–8 字小标题"开头,正文 180–400 字;
 全文 1000–1800 字,最多不超过 2500 字。每节正文可用空行分段(
 
 )。
@@ -89,7 +89,7 @@ SYSTEM = """你是黄金市场研究员,为中文研究页面写「昨日金价�
 🎯 下一步的框架 —— 向上、向下各自的触发位,以及裁决节点
 
 输出且只输出一个 JSON 对象,不要代码块围栏,不要解释:
-{"title": "…", "sections": [{"k": "📉 价格状态", "text": "…"}, {"k": "⚖️ 驱动解剖", "text": "…"},
+{"title": "…", "lead": "2–3 句开场定调,60–120 字,不要小标题", "sections": [{"k": "📉 价格状态", "text": "…"}, {"k": "⚖️ 驱动解剖", "text": "…"},
  {"k": "🔗 跨资产与资金", "text": "…"}, {"k": "🎯 下一步的框架", "text": "…"}],
  "push": {"brief": "≤140 字的手机简报", "weekly": "≤240 字的周报结语"}}
 
@@ -355,6 +355,7 @@ def parse_note(text):
         raise ValueError("响应中没有 JSON 对象")
     obj = json.loads(raw[i: j + 1])
     title = str(obj.get("title") or "").strip()[:40]
+    lead = re.sub(r"\s+", " ", str(obj.get("lead") or "")).strip()[:200]
     sections = []
     for s in obj.get("sections") or []:
         k = str(s.get("k") or "").strip()
@@ -375,7 +376,7 @@ def parse_note(text):
     push = obj.get("push") or {}
     brief = re.sub(r"\s+", " ", str(push.get("brief") or "")).strip()[:160]
     weekly = re.sub(r"\s+", " ", str(push.get("weekly") or "")).strip()[:260]
-    return {"title": title or "当日主线", "sections": sections,
+    return {"title": title or "当日主线", "lead": lead, "sections": sections,
             "push": {"brief": brief, "weekly": weekly}}
 
 
@@ -451,6 +452,7 @@ def main():
         "_note": "由 scripts/gen_note.py 调用模型生成;事实来自 site/data/latest.json,不引入外部信息。",
         "date": d.get("today"),
         "title": note["title"],
+        "lead": note.get("lead", ""),
         "author": f"模型:{model}",
         "updated": datetime.now(CST).strftime("%Y-%m-%d %H:%M"),
         "sections": note["sections"],
