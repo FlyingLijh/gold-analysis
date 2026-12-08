@@ -60,7 +60,7 @@ def load_env():
 SECTION_KEYS = ("驱动事件", "政策与预期", "跨资产联动", "判断更新")
 MAX_CHARS = 3000  # 安全阀,不是风格限制;正常输出 1000–1800
 
-SYSTEM = """你是黄金市场研究员,为中文研究页面写「昨日金价变动分析」。
+SYSTEM_LOCAL = """你是黄金市场研究员,为中文研究页面写「昨日金价变动分析」。
 
 读者关心的是周/月级别的决策,不需要行情复述,需要的是:发生了什么、为什么、接下来看什么。
 
@@ -96,6 +96,29 @@ SYSTEM = """你是黄金市场研究员,为中文研究页面写「昨日金价�
 
 push.brief 用一到两句讲"昨日发生了什么 + 对 4 周判断的影响",不要罗列数字;
 push.weekly 讲"本周主线 + 下周看什么"。"""
+
+
+SYSTEM_WEB = """你是黄金市场研究员,为中文研究页面写「昨日金价变动分析」。你具备联网检索能力,
+请先检索过去 24 小时的黄金、美联储、美元、美债、加密资产相关新闻与机构观点,再动笔。
+
+写作要求:
+1. 有观点:开头 2–3 句定调——价格发生了什么,这次和前几天有什么不同。
+2. 有传导:走通至少一条传导链(实际利率与机会成本、美元计价、风险偏好、资金流、加密替代/共振、政策风险溢价)。
+3. 区分"预期"与"事实":已公布的数据、决议、持仓是事实;市场定价的路径要写清是谁的定价。
+4. 给框架:向上站上哪个位、向下失守哪个位意味着什么,再点出 1–2 个裁决节点与它们各自验证什么。
+5. 引用规则:凡引用检索到的内容,必须写明来源与日期(例如"路透 12-08""某机构 12-07 报告");
+   检索不到就写"未获取",禁止编造机构、人物与数字。与【事实清单】冲突时,一律以清单为准。
+6. 点位优先用清单里的 R1/R2/S1/S2 与均线数值;清单里的盘面数字必须原样使用。
+7. 不写投资建议、仓位、杠杆、买卖指令;条件推演写成"若…则…"。
+
+结构:一个总标题(不超过 14 字)+ 一段开场(lead,2–3 句,60–120 字)+ 4 个小节;
+每节以"emoji + 3–8 字小标题"开头,正文 180–400 字;全文 1000–1800 字,最多不超过 2500 字。
+
+推荐四节:📉 价格状态 / ⚖️ 驱动解剖 / 🔗 跨资产与资金 / 🎯 下一步的框架
+
+输出且只输出一个 JSON 对象:
+{"title": "…", "lead": "…", "sections": [{"k": "📉 价格状态", "text": "…"}, …],
+ "push": {"brief": "≤140 字", "weekly": "≤240 字"}}"""
 
 
 def load_json(path, default=None):
@@ -391,6 +414,10 @@ def main():
     model = (os.environ.get("LLM_MODEL") or "").strip() or DEFAULT_MODEL
     timeout = int(os.environ.get("LLM_TIMEOUT") or 90)
     dry = os.environ.get("NOTE_DRY_RUN") == "1"
+    web = os.environ.get("LLM_WEB_SEARCH") == "1"
+    system = SYSTEM_WEB if web else SYSTEM_LOCAL
+    if web:
+        print("联网模式:模型需自行检索(要求 LLM_MODEL 支持联网,如 OpenRouter 的 :online)")
 
     d = load_json(LATEST)
     if not d:
@@ -415,7 +442,7 @@ def main():
     text = ""
     for attempt in range(2):
         try:
-            text, meta = post_chat(base, key, model, SYSTEM, prompt, timeout)
+            text, meta = post_chat(base, key, model, system, prompt, timeout)
             if not text:
                 print(f"[调试] 空内容 status={meta.get('status')} finish={meta.get('finish')} "
                       f"usage={meta.get('usage')} 有 reasoning={meta.get('reasoning')}\n"

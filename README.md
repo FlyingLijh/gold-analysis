@@ -51,6 +51,24 @@ python3 -m http.server -d site 8000   # 打开 http://127.0.0.1:8000
 
 模型只能使用清单里的事实,禁止引入清单外的机构、数字与观点;新闻只能引用标题里的事件。
 
+## 三·补、两种叙事模式
+
+| 模式 | 怎么开 | 模型能看到什么 |
+|---|---|---|
+| **本地素材**(默认) | 不设置 | 我们抓来的数字 + 新闻正文摘录 + 人工驱动库 |
+| **联网检索** | `LLM_WEB_SEARCH=1`(或 GitHub Variable) | 模型自己去搜过去 24 小时的新闻、评论与机构观点 |
+
+联网模式要求模型本身支持搜索,例如 OpenRouter 的 `:online` 后缀:
+
+```
+LLM_BASE_URL = https://openrouter.ai/api/v1
+LLM_MODEL    = deepseek/deepseek-chat:online
+LLM_WEB_SEARCH = 1
+```
+
+注意:DeepSeek 官方 API(api.deepseek.com)**不支持联网**,直接问它今天发生了什么,
+它只会编。想复刻网页版的效果,必须走支持检索的接口,或在本地把搜索结果喂给它。
+
 ## 四、判断是怎么"定格"的
 
 ```
