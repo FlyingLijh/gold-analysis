@@ -119,6 +119,7 @@
     if (extLead) extLead.textContent = ext.headline || '';
     $('#read-ext').innerHTML = extRows.map((x) => cell(x, '')).join('');
 
+    renderNews(r);
     const note = r.note;
     const nb = $('#read-note');
     if (nb) {
@@ -132,6 +133,17 @@
             + `<div class="note-t">${esc(s.text)}</div></div>`).join('');
       }
     }
+  }
+
+  function renderNews(r) {
+    const news = (r.news || []).slice(0, 5);
+    const box = $('#read-news');
+    if (!box) return;
+    box.hidden = !news.length;
+    if (!news.length) return;
+    box.innerHTML = `<div class="rn-h">相关新闻 · 公开抓取标题</div>`
+      + news.map((n) => `<div class="rn-i"><span>${esc((n.time || '').slice(5, 16))}</span>`
+        + `<a href="${esc(n.url || '#')}" target="_blank" rel="noopener">${esc(n.title)}</a></div>`).join('');
   }
 
   function renderHeader(d) {

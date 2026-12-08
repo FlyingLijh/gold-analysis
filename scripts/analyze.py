@@ -739,7 +739,8 @@ def external_read(cross, FS, gold_chg, events, today):
         return ser[-1][1], (ser[-1][1] - ser[-2][1]) * scale
 
     bits, lead = [], None
-    for name, sid in (("10Y 实际利率", "DFII10"), ("2Y 名义", "DGS2"), ("10Y 通胀预期", "T10YIE")):
+    for name, sid in (("10Y 实际", "DFII10"), ("10Y 名义", "DGS10"), ("2Y 名义", "DGS2"),
+                          ("10Y 通胀预期", "T10YIE")):
         t = diff(sid)
         if t:
             bits.append(f"{name} {t[0]:.2f}%({t[1]:+.0f}bp)")
@@ -751,6 +752,20 @@ def external_read(cross, FS, gold_chg, events, today):
             "dir": -1 if (lead or 0) > 0 else 1 if (lead or 0) < 0 else 0,
             "note": "、".join(bits) + "。2Y 更贴近政策路径定价;实际利率上行通常压制金价。",
         })
+
+    hi = FS.get("DFEDTARU") or []
+    lo = FS.get("DFEDTARL") or []
+    eff = FS.get("DFF") or []
+    if len(hi) >= 1 and len(lo) >= 1:
+        up, low = hi[-1][1], lo[-1][1]
+        chg = (hi[-1][1] - hi[-2][1]) if len(hi) > 1 else 0.0
+        note = f"美联储目标区间 {low:.2f}%–{up:.2f}%"
+        if eff:
+            note += f",有效利率 {eff[-1][1]:.2f}%"
+        note += "。" + ("区间刚调整,注意政策转向的时间差。" if abs(chg) > 1e-9
+                        else "区间未变,边际定价看 2Y 与期货隐含路径。")
+        rows.append({"k": "央行利率", "v": f"{low:.2f}–{up:.2f}%",
+                     "dir": 0, "note": note})
 
     dxy = cross.get("dxy")
     vix = diff("VIXCLS", 1.0)
@@ -837,7 +852,8 @@ def main():
 
     fred = raw.get("fred", {})
     FS = {sid: [(r["date"], r["v"]) for r in fred.get(sid, [])]
-          for sid in ("DFII10", "DGS10", "DGS2", "T10YIE", "VIXCLS", "DTWEXBGS", "T10Y2Y")}
+          for sid in ("DFII10", "DGS10", "DGS2", "T10YIE", "VIXCLS", "DTWEXBGS", "T10Y2Y",
+                      "DFEDTARU", "DFEDTARL", "DFF")}
     xag_map = {b["date"]: b["c"] for b in (raw.get("k_xag") or [])}
     ratio = [(d, cc / xag_map[d]) for d, cc in zip(daily.dates, daily.c) if d in xag_map]
 
@@ -1061,6 +1077,12 @@ def main():
         cross = parse_cross(raw.get("quotes", {}))
         daily_read["external"] = external_read(cross, FS, tech["stats"]["chg"], ev_near[:1], TODAY)
         daily_read["note"] = load_daily_note(tech["date"], TODAY)
+        try:
+            np_ = os.path.join(ROOT, "data", "raw", "news.json")
+            if os.path.exists(np_):
+                daily_read["news"] = (json.load(open(np_, encoding="utf-8")).get("items") or [])[:6]
+        except Exception:  # noqa: BLE001
+            daily_read["news"] = []
 
     if mkey.startswith("bear"):
         headline_m = f"月线结构偏空,3 个月内主看 {zone_m[0]:,.0f}–{zone_m[1]:,.0f}"

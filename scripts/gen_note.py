@@ -58,7 +58,7 @@ def load_env():
         pass
 
 SECTION_KEYS = ("驱动事件", "政策与预期", "跨资产联动", "判断更新")
-MAX_CHARS = 1600
+MAX_CHARS = 500
 
 SYSTEM = """你是黄金市场研究助理,为一个每日更新的研究页面写当日叙事。
 
@@ -66,10 +66,14 @@ SYSTEM = """你是黄金市场研究助理,为一个每日更新的研究页面�
 1. 只使用【事实清单】里出现的数字、日期、事件名称。清单里没有的公司、机构、调查、
    访谈、评论、传闻,一律不许写;不要引用任何"某机构认为"。
 2. 可以写条件推演,但必须写成"若…则…"的形式,并说明这是条件判断而非事实。
-3. 清单里没有的信息,写"未确认"或不写,禁止估算与补全。
+3. 清单里没有的信息,写"未确认"或不写,禁止估算与补全;新闻只能用清单里的标题所描述的事件,
+   标题之外的公司、机构、数字、观点一律不许补充。
 4. 不写投资建议,不写仓位、杠杆、买卖点位建议,不预测具体点位必然到达。
 5. 数字必须与清单一致,不要换算单位,不要四舍五入改变量级。
-6. 总长度 300–520 个汉字,四段各 1 段,每段 60–130 字,不分小标题外的层级。
+6. **全文严格控制在 500 个汉字以内**(必须 ≤500,建议 430–500):四段各一自然段,每段 90–130 字,不要小标题以外的层级。
+7. 四段分工:驱动事件=昨日金价走势 + 过去一天的新闻/数据(优先用自动抓取的新闻标题);政策与预期=央行政策利率现状与下一次议息、通胀与降息/加息定价;
+   跨资产联动=股市、国债收益率、加密货币、美元 至少三项的当日读数与同向/反向关系;判断更新=对 4 周/3 月判断的影响与触发条件。
+8. 要写"为什么动"的分析(联动、传导、条件推演),不要只罗列数字;没有因果证据时用"同向/反向/共振/背离"表述,不要断言因果。
 
 输出要求:输出且只输出一个 JSON 对象,不要代码块围栏,不要解释文字。格式:
 {"title": "12 字以内的当日主线", "sections": [{"k": "驱动事件", "text": "…"},
@@ -113,6 +117,18 @@ def build_facts(d: dict) -> dict:
         drivers.append({"date": x.get("date"), "title": x.get("title"),
                         "impact": x.get("impact"), "source": x.get("source")})
 
+    # 过去 48 小时的新闻(人工维护的驱动库),时间窗口内才给模型
+    recent_cut = ""
+    try:
+        recent_cut = (datetime.strptime(str(today), "%Y-%m-%d") - timedelta(days=2)).strftime("%Y-%m-%d")
+    except Exception:  # noqa: BLE001
+        pass
+    news = [{"date": x.get("date"), "title": x.get("title"), "impact": x.get("impact")}
+            for x in (outlook.get("drivers") or [])
+            if recent_cut and str(x.get("date", "")) >= recent_cut][:3]
+    auto_news = [{"time": x.get("time"), "title": x.get("title")}
+                 for x in (rd.get("news") or [])][:5]
+
     levels = d.get("levels") or {}
     lv = []
     for side in ("resistance", "support"):
@@ -151,6 +167,8 @@ def build_facts(d: dict) -> dict:
         "levels": lv,
         "events": events,
         "drivers": drivers,
+        "news": news,
+        "auto_news": auto_news,
         "ranges": d.get("ranges"),
         "review": {"weekly_winrate": (d.get("review") or {}).get("weekly", {}).get("winrate")},
     }
@@ -199,6 +217,14 @@ def render_facts(f: dict) -> str:
             lines.append("  · " + " | ".join(bits))
     else:
         lines.append("- 待发生事件:人工日历中没有登记")
+    if f.get("auto_news"):
+        lines.append("- 过去一天抓取到的新闻标题(自动,只可用标题里的事件,不得引用标题外的数字):")
+        for x in f["auto_news"]:
+            lines.append(f"  · {x.get('time')} {x.get('title')}")
+    if f.get("news"):
+        lines.append("- 过去 48 小时的新闻(人工维护):")
+        for x in f["news"]:
+            lines.append(f"  · {x.get('date')} {x.get('title')}({x.get('impact')})")
     if f.get("drivers"):
         lines.append("- 近几日驱动(人工维护,含来源):")
         for x in f["drivers"]:
@@ -238,6 +264,28 @@ def post_chat(base, key, model, system, user, timeout):
     return (content or ""), meta
 
 
+def trim_sections(sections, limit):
+    """超字数时从最长的一段动手,尽量在句末/逗号处截断,保证 ≤limit。"""
+    total = sum(len(x["text"]) for x in sections)
+    guard = 0
+    while total > limit and guard < 200:
+        guard += 1
+        target = max(sections, key=lambda x: len(x["text"]))
+        need = total - limit
+        cut = max(1, len(target["text"]) - need)
+        seg = target["text"][:cut]
+        for ch in ("。", "!", "?", ";", "；", "，", "、", ","):
+            k = seg.rfind(ch)
+            if k >= int(len(seg) * 0.5):
+                seg = seg[: k + 1]
+                break
+        if not seg:
+            break
+        target["text"] = seg
+        total = sum(len(x["text"]) for x in sections)
+    return sections
+
+
 def parse_note(text):
     raw = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
     i, j = raw.find("{"), raw.rfind("}")
@@ -253,6 +301,7 @@ def parse_note(text):
             sections.append({"k": k, "text": t})
     if not sections:
         raise ValueError("sections 为空")
+    sections = trim_sections(sections, MAX_CHARS)
     total = sum(len(s["text"]) for s in sections)
     if total > MAX_CHARS:
         raise ValueError(f"正文过长:{total} 字")
@@ -271,18 +320,22 @@ def main():
     timeout = int(os.environ.get("LLM_TIMEOUT") or 90)
     dry = os.environ.get("NOTE_DRY_RUN") == "1"
 
-    if not key:
-        print("LLM_API_KEY 未配置(本地写 .env,云端写 GitHub Secrets),跳过模型叙事。",
-              file=sys.stderr)
-        return 0
-
     d = load_json(LATEST)
     if not d:
         print("缺少 site/data/latest.json,请先运行 analyze.py", file=sys.stderr)
         return 1
-
     facts = build_facts(d)
     prompt = render_facts(facts)
+
+    if not key:
+        if dry:
+            print("--- 提示词(未配置 LLM_API_KEY,只预览)---")
+            print(prompt)
+        else:
+            print("LLM_API_KEY 未配置(本地写 .env,云端写 GitHub Secrets),跳过模型叙事。",
+                  file=sys.stderr)
+        return 0
+
     if dry:
         print("--- 提示词 ---")
         print(prompt)

@@ -466,3 +466,11 @@ tr.s td.px{color:#5fe0b0}
 .note-sec{margin-top:8px}
 .note-k{color:var(--gold);font-size:11.5px;margin-bottom:2px}
 .note-t{color:var(--muted);font-size:12px;line-height:1.65}
+
+/* 相关新闻 */
+.read-news{margin-top:12px;border-top:1px solid var(--line-soft);padding-top:10px}
+.rn-h{font-size:11px;color:var(--dim);margin-bottom:6px;letter-spacing:.03em}
+.rn-i{display:flex;gap:8px;font-size:12px;line-height:1.5;padding:3px 0}
+.rn-i span{color:var(--dim);font-variant-numeric:tabular-nums;flex:0 0 auto}
+.rn-i a{color:var(--muted);text-decoration:none}
+.rn-i a:hover{color:var(--gold-2);text-decoration:underline}

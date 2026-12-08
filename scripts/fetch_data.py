@@ -166,7 +166,8 @@ def main():
 
     # ---- FRED 宏观 ----
     payload["fred"] = {}
-    for sid in ("DFII10", "DGS10", "DGS2", "T10YIE", "VIXCLS", "DTWEXBGS", "T10Y2Y"):
+    for sid in ("DFII10", "DGS10", "DGS2", "T10YIE", "VIXCLS", "DTWEXBGS", "T10Y2Y",
+                "DFEDTARU", "DFEDTARL", "DFF"):
         try:
             rows = fred(sid)
             payload["fred"][sid] = rows
