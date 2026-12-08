@@ -163,6 +163,13 @@ def build_facts(d: dict) -> dict:
     news = [{"date": x.get("date"), "title": x.get("title"), "impact": x.get("impact")}
             for x in (outlook.get("drivers") or [])
             if recent_cut and str(x.get("date", "")) >= recent_cut][:3]
+    ws_path = os.path.join(ROOT, "data", "raw", "websearch.json")
+    websearch = []
+    try:
+        if os.path.exists(ws_path):
+            websearch = (json.load(open(ws_path, encoding="utf-8")).get("items") or [])[:8]
+    except Exception:  # noqa: BLE001
+        websearch = []
     auto_news = [{"time": x.get("time"), "title": x.get("title"),
                   "text": (x.get("text") or "")[:420]}
                  for x in (rd.get("news") or [])][:6]
@@ -218,6 +225,7 @@ def build_facts(d: dict) -> dict:
         "drivers": drivers,
         "news": news,
         "auto_news": auto_news,
+        "websearch": websearch,
         "ma_vals": ma_vals,
         "forecasts": forecasts,
         "flow": flow,
@@ -281,6 +289,13 @@ def render_facts(f: dict) -> str:
             lines.append("  · " + " | ".join(bits))
     else:
         lines.append("- 待发生事件:人工日历中没有登记")
+    if f.get("websearch"):
+        lines.append("- 联网检索结果(智谱搜索,可直接引用,须注明媒体与日期):")
+        for x in f["websearch"]:
+            bits = [x.get("date") or "", x.get("media") or "", x.get("title") or ""]
+            lines.append("  · " + " | ".join(b for b in bits if b))
+            if x.get("summary"):
+                lines.append(f"    内容:{x['summary'][:300]}")
     if f.get("auto_news"):
         lines.append("- 过去一天的新闻(自动抓取,含正文摘录;引用时注明媒体与时间,数字只能用摘录里的):")
         for x in f["auto_news"]:

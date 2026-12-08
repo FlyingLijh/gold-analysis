@@ -37,6 +37,12 @@ jobs:
       - name: 抓取新闻标题(公开源,失败不影响构建)
         run: python3 scripts/fetch_news.py
 
+      - name: 联网检索(智谱搜索,未配置 key 时自动跳过)
+        run: python3 scripts/fetch_websearch.py
+        env:
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          ZHIPU_MODEL: ${{ vars.ZHIPU_MODEL }}
+
       - name: 计算指标与研判
         run: python3 scripts/analyze.py
 
