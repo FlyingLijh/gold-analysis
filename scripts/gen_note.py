@@ -58,30 +58,43 @@ def load_env():
         pass
 
 SECTION_KEYS = ("驱动事件", "政策与预期", "跨资产联动", "判断更新")
-MAX_CHARS = 500
+MAX_CHARS = 3000  # 安全阀,不是风格限制;正常输出 1000–1800
 
-SYSTEM = """你是黄金市场研究助理,为一个每日更新的研究页面写当日叙事。
+SYSTEM = """你是黄金市场研究员,为中文研究页面写「昨日金价变动分析」。
 
-写作规则:
-1. 只使用【事实清单】里出现的数字、日期、事件名称。清单里没有的公司、机构、调查、
-   访谈、评论、传闻,一律不许写;不要引用任何"某机构认为"。
-2. 可以写条件推演,但必须写成"若…则…"的形式,并说明这是条件判断而非事实。
-3. 清单里没有的信息,写"未确认"或不写,禁止估算与补全;新闻只能用清单里的标题所描述的事件,
-   标题之外的公司、机构、数字、观点一律不许补充。
-4. 不写投资建议,不写仓位、杠杆、买卖点位建议,不预测具体点位必然到达。
-5. 数字必须与清单一致,不要换算单位,不要四舍五入改变量级。
-6. **全文严格控制在 500 个汉字以内**(必须 ≤500,建议 430–500):四段各一自然段,每段 90–130 字,不要小标题以外的层级。
-7. 四段分工:驱动事件=昨日金价走势 + 过去一天的新闻/数据(优先用自动抓取的新闻标题);政策与预期=央行政策利率现状与下一次议息、通胀与降息/加息定价;
-   跨资产联动=股市、国债收益率、加密货币、美元 至少三项的当日读数与同向/反向关系;判断更新=对 4 周/3 月判断的影响与触发条件。
-8. 要写"为什么动"的分析(联动、传导、条件推演),不要只罗列数字;没有因果证据时用"同向/反向/共振/背离"表述,不要断言因果。
+读者关心的是周/月级别的决策,不需要行情复述,需要的是:发生了什么、为什么、接下来看什么。
 
-输出要求:输出且只输出一个 JSON 对象,不要代码块围栏,不要解释文字。格式:
-{"title": "12 字以内的当日主线", "sections": [{"k": "驱动事件", "text": "…"},
- {"k": "政策与预期", "text": "…"}, {"k": "跨资产联动", "text": "…"}, {"k": "判断更新", "text": "…"}],
- "push": {"brief": "≤140 字的手机简报正文", "weekly": "≤240 字的周报结语"}}
+写作要求:
+1. 有观点:开头 2–3 句定调——价格发生了什么,这次和前几天有什么不同。不要用"综上所述"。
+2. 有传导:解释"为什么动"——实际利率与持金机会成本、美元计价、风险偏好、资金流(投机持仓/ETF/央行)、
+   加密资产与黄金的替代或共振、地缘与政策风险溢价。至少要走通一条传导链,而不是罗列。
+3. 严格区分"预期"与"事实":已公布的数据、决议、持仓是事实;市场定价的路径(今年还加几次、概率多少)
+   只能引用清单里的原话,清单没有的概率数字一律不写。
+4. 给框架而不是结论:向上站上哪个位意味着什么,向下失守哪个位意味着什么,再点出 1–2 个"裁决节点"
+   (清单里的事件),说明它们各自验证或证伪什么。
+5. 只用【事实清单】。机构名与目标价只能来自"机构观点"条目;人物、即时评论、调查结论一律禁止编造;
+   新闻只能引用标题里的事件;点位优先用 R1/R2/S1/S2 与均线数值。
+6. 数字与清单一致,不要四舍五入改变量级,不要换算单位。
+7. 不写投资建议、仓位、杠杆、买卖点位指令;条件推演写成"若…则…"。
 
-push.brief:一到两句,讲清"昨日发生了什么 + 对 4 周判断有什么影响",不要罗列数字。
-push.weekly:一段,讲"本周主线 + 下周要看什么",不要重复 brief 的句子。"""
+结构:一个总标题(不超过 14 字)+ 4 个小节;每节以"emoji + 3–8 字小标题"开头,正文 180–400 字;
+全文 1000–1800 字,最多不超过 2500 字。每节正文可用空行分段(
+
+)。
+
+推荐四节(可微调措辞,顺序保持):
+📉 价格状态 —— 点位、日内结构、与均线和关键位的关系
+⚖️ 驱动解剖 —— 预期变化 vs 事实变化,谁在定价
+🔗 跨资产与资金 —— 股市/国债/美元/加密/投机持仓至少三项,讲同向或反向
+🎯 下一步的框架 —— 向上、向下各自的触发位,以及裁决节点
+
+输出且只输出一个 JSON 对象,不要代码块围栏,不要解释:
+{"title": "…", "sections": [{"k": "📉 价格状态", "text": "…"}, {"k": "⚖️ 驱动解剖", "text": "…"},
+ {"k": "🔗 跨资产与资金", "text": "…"}, {"k": "🎯 下一步的框架", "text": "…"}],
+ "push": {"brief": "≤140 字的手机简报", "weekly": "≤240 字的周报结语"}}
+
+push.brief 用一到两句讲"昨日发生了什么 + 对 4 周判断的影响",不要罗列数字;
+push.weekly 讲"本周主线 + 下周看什么"。"""
 
 
 def load_json(path, default=None):
@@ -129,6 +142,17 @@ def build_facts(d: dict) -> dict:
     auto_news = [{"time": x.get("time"), "title": x.get("title")}
                  for x in (rd.get("news") or [])][:5]
 
+    ma_vals = {f"MA{k}": v for k, v in (stats.get("ma") or {}).items() if v}
+    forecasts = [{"institution": x.get("institution"), "target": x.get("target"),
+                  "horizon": x.get("horizon"), "stance": x.get("stance"),
+                  "published": x.get("published")}
+                 for x in (outlook.get("forecasts") or [])][:4]
+    flow = None
+    if d.get("participants"):
+        p0 = d["participants"][0] or {}
+        flow = {"who": p0.get("who"), "amount": p0.get("amount"),
+                "period": p0.get("period"), "detail": p0.get("detail")}
+
     levels = d.get("levels") or {}
     lv = []
     for side in ("resistance", "support"):
@@ -169,6 +193,9 @@ def build_facts(d: dict) -> dict:
         "drivers": drivers,
         "news": news,
         "auto_news": auto_news,
+        "ma_vals": ma_vals,
+        "forecasts": forecasts,
+        "flow": flow,
         "ranges": d.get("ranges"),
         "review": {"weekly_winrate": (d.get("review") or {}).get("weekly", {}).get("winrate")},
     }
@@ -181,6 +208,10 @@ def render_facts(f: dict) -> str:
                      ("close_pos_pct", "当日收盘位于区间%"), ("rsi_daily", "日线RSI")):
         if f.get(k) is not None:
             lines.append(f"- {label}:{f[k]}")
+    if f.get("ma_vals"):
+        lines.append("- 均线(绝对值):" + "、".join(f"{k} {v:,}" for k, v in f["ma_vals"].items()))
+    for k, label in (("high", "当日最高"), ("low", "当日最低"), ("prev_close", "前收")):
+        pass
     if f.get("ma_dev_pct"):
         dev = ", ".join(f"MA{n} {v:+.2f}%" for n, v in f["ma_dev_pct"].items() if v is not None)
         lines.append(f"- 均线偏离:{dev}")
@@ -201,6 +232,14 @@ def render_facts(f: dict) -> str:
         lines.append(f"- 判断变化:{imp['headline']}")
     for r in (imp.get("rows") or []):
         lines.append(f"  · {r}")
+    if f.get("flow"):
+        fl = f["flow"]
+        lines.append(f"- 资金(CFTC,{fl.get('period')}):{fl.get('who')} {fl.get('amount')};{fl.get('detail') or ''}")
+    if f.get("forecasts"):
+        lines.append("- 机构观点(引用时必须带机构名,不得改写数字):")
+        for x in f["forecasts"]:
+            lines.append(f"  · {x.get('institution')}:目标 {x.get('target')}({x.get('horizon')},"
+                         f"观点 {x.get('stance')},发布 {x.get('published')})")
     if f.get("levels"):
         lines.append("- 关键位:" + ";".join(
             f"{x.get('label')} {x.get('price')}({x.get('stars')}星,依据 {'/'.join(x.get('basis') or [])})"
@@ -239,7 +278,7 @@ def post_chat(base, key, model, system, user, timeout):
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": user}],
         "temperature": 0.3,
-        "max_tokens": 4096,
+        "max_tokens": 6000,
     }, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=body, method="POST", headers={
         "Content-Type": "application/json; charset=utf-8",
@@ -319,7 +358,9 @@ def parse_note(text):
     sections = []
     for s in obj.get("sections") or []:
         k = str(s.get("k") or "").strip()
-        t = re.sub(r"\s+", " ", str(s.get("text") or "")).strip()
+        t = str(s.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
+        t = re.sub(r"[ \t]+", " ", t)
+        t = re.sub(r"\n{3,}", "\n\n", t).strip()
         if k and t:
             sections.append({"k": k, "text": t})
     if not sections:

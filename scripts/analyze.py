@@ -606,6 +606,8 @@ def tech_read(daily, week, price, decision, today):
             "high": round(hi, 2), "low": round(lo, 2),
             "chg": round(chg, 2), "range": round(rng, 1), "range_atr": round(rng / atr, 2),
             "close_pos": round(close_pos), "atr": round(atr, 1),
+            "prev_close": round(daily.c[d0 - 1], 2),
+            "ma": {str(k): (None if v is None else round(v)) for k, v in ma.items()},
             "rsi": None if rsi is None else round(rsi, 1),
             "macd_hist": None if hist is None else round(hist, 1),
             "dev": {str(n): (None if v is None else round(v, 2)) for n, v in dev.items()},
